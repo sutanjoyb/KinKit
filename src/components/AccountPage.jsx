@@ -1,0 +1,557 @@
+import { useEffect, useState } from "react";
+import {
+  FiArrowUpRight,
+  FiCheckCircle,
+  FiInbox,
+  FiLock,
+  FiLogOut,
+  FiMail,
+  FiMapPin,
+  FiPackage,
+  FiPlus,
+  FiRepeat,
+  FiSave,
+  FiShield,
+  FiUser,
+} from "react-icons/fi";
+import { supabase } from "../lib/supabaseClient";
+import { useAuth } from "../context/AuthContext";
+
+const CONTACT_OPTIONS = [
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "phone", label: "Phone call" },
+  { value: "email", label: "Email" },
+  { value: "in_person", label: "Meet at landmark" },
+];
+
+export default function AccountPage({
+  onOpenAddItem,
+  onGoToBrowse,
+  onGoToRequests,
+}) {
+  const { user, profile, signOut, refreshProfile } = useAuth();
+
+  const [localities, setLocalities] = useState([]);
+  const [fullName, setFullName] = useState("");
+  const [localityId, setLocalityId] = useState("");
+  const [bio, setBio] = useState("");
+  const [contactPreference, setContactPreference] = useState("whatsapp");
+  const [contactDetails, setContactDetails] = useState("");
+
+  const [stats, setStats] = useState({
+    listedCount: 0,
+    incomingCount: 0,
+    borrowsCount: 0,
+  });
+
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState({ type: "", text: "" });
+
+  useEffect(() => {
+    supabase
+      .from("localities")
+      .select("id, name, city")
+      .order("name")
+      .then(({ data }) => {
+        if (data) setLocalities(data);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    setFullName(profile.full_name || "");
+    setLocalityId(profile.locality_id || "");
+    setBio(profile.bio || "");
+    setContactPreference(profile.contact_preference || "whatsapp");
+    setContactDetails(profile.contact_details || "");
+  }, [profile]);
+
+  useEffect(() => {
+    if (!user) return;
+
+    async function loadStats() {
+      const [{ data: myItems }, { count: borrowsCount }] = await Promise.all([
+        supabase.from("items").select("id").eq("owner_id", user.id),
+        supabase
+          .from("borrow_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("borrower_id", user.id),
+      ]);
+
+      const itemIds = (myItems || []).map((i) => i.id);
+      let incomingCount = 0;
+
+      if (itemIds.length > 0) {
+        const { count } = await supabase
+          .from("borrow_requests")
+          .select("id", { count: "exact", head: true })
+          .in("item_id", itemIds);
+        incomingCount = count || 0;
+      }
+
+      setStats({
+        listedCount: itemIds.length,
+        incomingCount,
+        borrowsCount: borrowsCount || 0,
+      });
+    }
+
+    loadStats();
+  }, [user?.id]);
+
+  async function handleSave(e) {
+    e.preventDefault();
+    if (!user) return;
+
+    setSaving(true);
+    setStatusMsg({ type: "", text: "" });
+
+    const { error } = await supabase
+      .from("profiles")
+      .update({
+        full_name: fullName.trim() || null,
+        locality_id: localityId || null,
+        bio: bio.trim() || null,
+        contact_preference: contactPreference,
+        contact_details: contactDetails.trim() || null,
+      })
+      .eq("id", user.id);
+
+    if (error) {
+      setStatusMsg({
+        type: "error",
+        text: `Could not save profile: ${error.message}`,
+      });
+    } else {
+      await refreshProfile();
+      setStatusMsg({
+        type: "success",
+        text: "Your profile and handoff details are saved.",
+      });
+    }
+    setSaving(false);
+  }
+
+  if (!user) return null;
+
+  const displayName = profile?.full_name || "KinKit neighbour";
+  const initials = displayName
+    .split(" ")
+    .map((n) => n[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
+  const currentLocality = localities.find((l) => l.id === localityId);
+  const memberSince = user.created_at
+    ? new Date(user.created_at).toLocaleDateString("en-IN", {
+        month: "long",
+        year: "numeric",
+      })
+    : "Recently joined";
+
+  return (
+    <div className="w-full min-h-screen bg-[#F6F3ED] animate-page-enter">
+      {/* TOP ACCOUNT HEADER */}
+      <section className="w-full bg-[#FAF8F4] border-b border-[#E2DDD3]">
+        <div className="w-full px-6 sm:px-10 lg:px-16 xl:px-20 py-10 lg:py-12">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="flex items-center gap-5">
+              <div className="relative">
+                <div className="h-18 w-18 sm:h-20 sm:w-20 shrink-0 rounded-2xl bg-[#1B2A22] text-[#FAF8F4] flex items-center justify-center font-serif text-2xl sm:text-3xl font-medium shadow-sm">
+                  {initials || "K"}
+                </div>
+                <span
+                  title="Active account"
+                  className="absolute -bottom-1 -right-1 h-4.5 w-4.5 rounded-full border-2 border-[#FAF8F4] bg-[#2F6B48]"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EFEBE2] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8A5945]">
+                    Account settings
+                  </span>
+                  {!profile?.is_suspended && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#ECF4EE] border border-[#C4DACB] px-2.5 py-0.5 text-[10px] font-semibold text-[#244C34]">
+                      <FiCheckCircle className="h-3 w-3" />
+                      Active
+                    </span>
+                  )}
+                </div>
+
+                <h1 className="mt-2 font-serif text-3xl sm:text-4xl font-medium tracking-tight text-[#1B2A22] truncate">
+                  {displayName}
+                </h1>
+
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#635F56]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <FiMail className="h-3.5 w-3.5 text-[#B85D3B]" />
+                    {user.email}
+                  </span>
+                  {currentLocality && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <FiMapPin className="h-3.5 w-3.5 text-[#5B7062]" />
+                      {currentLocality.name}, {currentLocality.city}
+                    </span>
+                  )}
+                  <span className="text-[#8A857B]">Joined {memberSince}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onGoToRequests}
+                className="rounded-full border border-[#D8D0C2] bg-white px-5 py-2.5 text-xs font-semibold text-[#1B2A22] hover:bg-[#F2EFE9] transition cursor-pointer"
+              >
+                View requests
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAddItem}
+                className="inline-flex items-center gap-2 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] hover:bg-[#B85D3B] transition-colors cursor-pointer"
+              >
+                <FiPlus className="h-3.5 w-3.5" />
+                List an item
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* MAIN CONTENT */}
+      <section className="w-full px-6 sm:px-10 lg:px-16 xl:px-20 py-8 lg:py-10 space-y-8">
+        {/* KPI METRIC CARDS */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <button
+            type="button"
+            onClick={onGoToBrowse}
+            className="group flex items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left hover:border-[#1B2A22]/30 hover:shadow-sm transition cursor-pointer"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="h-10 w-10 rounded-xl bg-[#F2EFE9] text-[#1B2A22] group-hover:bg-[#1B2A22] group-hover:text-[#FAF8F4] flex items-center justify-center transition-colors">
+                <FiPackage className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786E]">
+                  Items listed
+                </p>
+                <p className="text-xs text-[#8A857B] mt-0.5">Shared locally</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-serif text-3xl font-medium text-[#1B2A22]">
+                {stats.listedCount}
+              </span>
+              <FiArrowUpRight className="h-4 w-4 text-[#B85D3B] opacity-0 group-hover:opacity-100 transition-opacity" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onGoToRequests}
+            className="group flex items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left hover:border-[#B85D3B]/40 hover:shadow-sm transition cursor-pointer"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="h-10 w-10 rounded-xl bg-[#FDF2EF] text-[#B85D3B] group-hover:bg-[#B85D3B] group-hover:text-white flex items-center justify-center transition-colors">
+                <FiInbox className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786E]">
+                  Incoming
+                </p>
+                <p className="text-xs text-[#8A857B] mt-0.5">Borrow requests</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-serif text-3xl font-medium text-[#1B2A22]">
+                {stats.incomingCount}
+              </span>
+              <FiArrowUpRight className="h-4 w-4 text-[#B85D3B] opacity-0 group-hover:opacity-100 transition-opacity" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onGoToRequests}
+            className="group flex items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left hover:border-[#244C34]/40 hover:shadow-sm transition cursor-pointer"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="h-10 w-10 rounded-xl bg-[#ECF4EE] text-[#244C34] group-hover:bg-[#244C34] group-hover:text-white flex items-center justify-center transition-colors">
+                <FiRepeat className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786E]">
+                  Borrowed
+                </p>
+                <p className="text-xs text-[#8A857B] mt-0.5">
+                  Active &amp; past
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-serif text-3xl font-medium text-[#1B2A22]">
+                {stats.borrowsCount}
+              </span>
+              <FiArrowUpRight className="h-4 w-4 text-[#B85D3B] opacity-0 group-hover:opacity-100 transition-opacity" />
+            </div>
+          </button>
+        </div>
+
+        {/* SETTINGS GRID */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
+          {/* LEFT: PROFILE & HANDOFF FORM */}
+          <form onSubmit={handleSave} className="lg:col-span-8 space-y-6">
+            {statusMsg.text && (
+              <div
+                role="alert"
+                className={`rounded-2xl border px-5 py-3.5 text-sm font-medium ${
+                  statusMsg.type === "error"
+                    ? "border-[#E6B8AE] bg-[#FDF2EF] text-[#9A3A28]"
+                    : "border-[#C4DACB] bg-[#ECF4EE] text-[#244C34]"
+                }`}
+              >
+                {statusMsg.text}
+              </div>
+            )}
+
+            {/* Card 1: Public Profile */}
+            <div className="rounded-2xl border border-[#E2DDD3] bg-white overflow-hidden">
+              <div className="border-b border-[#F0ECE4] px-6 py-5 sm:px-8">
+                <h2 className="font-serif text-xl font-medium text-[#1B2A22]">
+                  Profile information
+                </h2>
+                <p className="mt-0.5 text-xs text-[#6B675E]">
+                  Shown to neighbours when you list or request an item.
+                </p>
+              </div>
+
+              <div className="p-6 sm:p-8 grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    Full name
+                  </label>
+                  <div className="relative">
+                    <FiUser className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#8A857B] pointer-events-none" />
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Your full name"
+                      className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] pl-10 pr-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    Home locality
+                  </label>
+                  <div className="relative">
+                    <FiMapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#8A857B] pointer-events-none" />
+                    <select
+                      value={localityId}
+                      onChange={(e) => setLocalityId(e.target.value)}
+                      className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] pl-10 pr-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                    >
+                      <option value="">Select your locality</option>
+                      {localities.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name}, {loc.city}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E]">
+                      Short bio
+                    </label>
+                    <span className="text-[11px] text-[#9A9387]">
+                      {bio.length} chars
+                    </span>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    placeholder="A quick hello — e.g., DIY enthusiast, weekend camper, happy to share tools with the block."
+                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition resize-y"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Card 2: Private Handoff Details */}
+            <div className="rounded-2xl border border-[#E2DDD3] bg-white overflow-hidden">
+              <div className="border-b border-[#F0ECE4] px-6 py-5 sm:px-8 flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="font-serif text-xl font-medium text-[#1B2A22]">
+                    Handoff &amp; contact details
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6B675E]">
+                    Only revealed inside Requests after a borrow is approved.
+                  </p>
+                </div>
+                <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[#F2EFE9] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5B7062]">
+                  <FiLock className="h-3 w-3" />
+                  Private
+                </span>
+              </div>
+
+              <div className="p-6 sm:p-8 grid grid-cols-1 sm:grid-cols-3 gap-5">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    Preferred method
+                  </label>
+                  <select
+                    value={contactPreference}
+                    onChange={(e) => setContactPreference(e.target.value)}
+                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-3.5 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                  >
+                    {CONTACT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    Phone / WhatsApp / Pickup note
+                  </label>
+                  <input
+                    type="text"
+                    value={contactDetails}
+                    onChange={(e) => setContactDetails(e.target.value)}
+                    placeholder="e.g., +91 98765 43210 · Gate 2, Beltola"
+                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                  />
+                </div>
+              </div>
+
+              {/* Save Action Bar */}
+              <div className="border-t border-[#F0ECE4] bg-[#FAF8F4]/70 px-6 py-4 sm:px-8 flex flex-wrap items-center justify-between gap-4">
+                <p className="text-xs text-[#7D786E]">
+                  Changes sync immediately to your profile.
+                </p>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#1B2A22] px-6 py-2.5 text-xs font-semibold text-[#FAF8F4] hover:bg-[#B85D3B] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <FiSave className="h-3.5 w-3.5" />
+                  {saving ? "Saving changes..." : "Save changes"}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* RIGHT: SIDEBAR */}
+          <aside className="lg:col-span-4 space-y-6">
+            {/* Security Summary */}
+            <div className="rounded-2xl border border-[#E2DDD3] bg-[#1B2A22] text-[#FAF8F4] p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-xl bg-white/10 flex items-center justify-center text-[#E8C4B5]">
+                  <FiShield className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h3 className="font-serif text-lg font-medium leading-tight">
+                    Privacy &amp; security
+                  </h3>
+                  <p className="text-[11px] text-[#AEB8AF]">
+                    Protected by Supabase Auth
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-xs leading-6 text-[#C9C4B8]">
+                Only you can edit these details. Your contact information stays
+                hidden behind Row Level Security until a borrow request is
+                approved.
+              </p>
+
+              <div className="border-t border-white/12 pt-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#9BA69E]">Account status</span>
+                  <span className="font-semibold text-[#E8C4B5]">
+                    {profile?.is_suspended ? "Suspended" : "Verified"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#9BA69E]">Email confirmed</span>
+                  <span className="font-semibold text-white">
+                    {user.email_confirmed_at ? "Yes" : "Pending"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Links */}
+            <div className="rounded-2xl border border-[#E2DDD3] bg-white overflow-hidden">
+              <div className="border-b border-[#F0ECE4] px-6 py-4">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786E]">
+                  Quick actions
+                </h3>
+              </div>
+              <div className="divide-y divide-[#F0ECE4]">
+                <button
+                  type="button"
+                  onClick={onOpenAddItem}
+                  className="w-full flex items-center justify-between px-6 py-3.5 text-sm font-medium text-[#1B2A22] hover:bg-[#FAF8F4] transition cursor-pointer"
+                >
+                  <span>List a new item</span>
+                  <FiArrowUpRight className="h-4 w-4 text-[#8A857B]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onGoToBrowse}
+                  className="w-full flex items-center justify-between px-6 py-3.5 text-sm font-medium text-[#1B2A22] hover:bg-[#FAF8F4] transition cursor-pointer"
+                >
+                  <span>Browse catalog</span>
+                  <FiArrowUpRight className="h-4 w-4 text-[#8A857B]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onGoToRequests}
+                  className="w-full flex items-center justify-between px-6 py-3.5 text-sm font-medium text-[#1B2A22] hover:bg-[#FAF8F4] transition cursor-pointer"
+                >
+                  <span>Manage requests</span>
+                  <FiArrowUpRight className="h-4 w-4 text-[#8A857B]" />
+                </button>
+              </div>
+            </div>
+
+            {/* Session */}
+            <div className="rounded-2xl border border-[#E6CFC6] bg-white p-6">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#9A3A28]">
+                Session
+              </h3>
+              <p className="mt-2 text-xs leading-5 text-[#6B675E]">
+                Signed in as{" "}
+                <span className="font-semibold text-[#1B2A22]">
+                  {user.email}
+                </span>
+              </p>
+              <button
+                type="button"
+                onClick={signOut}
+                className="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-full border border-[#E6B8AE] bg-[#FDF2EF] hover:bg-[#9A3A28] hover:text-white hover:border-[#9A3A28] text-[#9A3A28] py-2.5 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <FiLogOut className="h-3.5 w-3.5" />
+                Sign out of KinKit
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </div>
+  );
+}
