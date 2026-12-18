@@ -16,6 +16,7 @@ import {
 } from "react-icons/fi";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../context/AuthContext";
+import { isValidPhoneNumber } from "../lib/phoneNumber";
 
 const CONTACT_OPTIONS = [
   { value: "whatsapp", label: "WhatsApp" },
@@ -35,6 +36,8 @@ export default function AccountPage({
   const [fullName, setFullName] = useState("");
   const [localityId, setLocalityId] = useState("");
   const [bio, setBio] = useState("");
+  const [homePlace, setHomePlace] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [contactPreference, setContactPreference] = useState("whatsapp");
   const [contactDetails, setContactDetails] = useState("");
 
@@ -62,6 +65,8 @@ export default function AccountPage({
     setFullName(profile.full_name || "");
     setLocalityId(profile.locality_id || "");
     setBio(profile.bio || "");
+    setHomePlace(profile.home_place || "");
+    setPhoneNumber(profile.phone_number || "");
     setContactPreference(profile.contact_preference || "whatsapp");
     setContactDetails(profile.contact_details || "");
   }, [profile]);
@@ -103,15 +108,25 @@ export default function AccountPage({
     e.preventDefault();
     if (!user) return;
 
-    setSaving(true);
     setStatusMsg({ type: "", text: "" });
 
+    if (!isValidPhoneNumber(phoneNumber)) {
+      setStatusMsg({
+        type: "error",
+        text: "Enter a valid phone number before saving your profile.",
+      });
+      return;
+    }
+
+    setSaving(true);
     const { error } = await supabase
       .from("profiles")
       .update({
         full_name: fullName.trim() || null,
         locality_id: localityId || null,
         bio: bio.trim() || null,
+        home_place: homePlace.trim() || null,
+        phone_number: phoneNumber.trim(),
         contact_preference: contactPreference,
         contact_details: contactDetails.trim() || null,
       })
@@ -305,6 +320,15 @@ export default function AccountPage({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
           {/* LEFT: PROFILE & HANDOFF FORM */}
           <form onSubmit={handleSave} className="lg:col-span-8 space-y-6">
+            {!isValidPhoneNumber(profile?.phone_number) && (
+              <div
+                role="alert"
+                className="rounded-2xl border border-[#E6B8AE] bg-[#FDF2EF] px-5 py-3.5 text-sm font-medium text-[#9A3A28]"
+              >
+                Add a valid phone number to your profile before listing an item
+                or requesting to borrow one.
+              </div>
+            )}
             {statusMsg.text && (
               <div
                 role="alert"
@@ -396,7 +420,8 @@ export default function AccountPage({
                     Handoff &amp; contact details
                   </h2>
                   <p className="mt-0.5 text-xs text-[#6B675E]">
-                    Only revealed inside Requests after a borrow is approved.
+                    Your living area appears on borrow requests. Phone and
+                    contact details are revealed after approval.
                   </p>
                 </div>
                 <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[#F2EFE9] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5B7062]">
@@ -406,6 +431,50 @@ export default function AccountPage({
               </div>
 
               <div className="p-6 sm:p-8 grid grid-cols-1 sm:grid-cols-3 gap-5">
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    Phone number (required)
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    required
+                    minLength={7}
+                    maxLength={20}
+                    pattern="[+]?[0-9\s().-]{7,20}"
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    placeholder="e.g., +91 98765 43210"
+                    aria-describedby="phone-number-help"
+                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                  />
+                  <p
+                    id="phone-number-help"
+                    className="mt-1.5 text-xs text-[#7D786E]"
+                  >
+                    Required to list or borrow. Only shared with the other
+                    neighbour after a request is approved.
+                  </p>
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    Place where you live
+                  </label>
+                  <input
+                    type="text"
+                    value={homePlace}
+                    onChange={(e) => setHomePlace(e.target.value)}
+                    placeholder="e.g., Beltola Residency"
+                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                  />
+                  <p className="mt-1.5 text-xs text-[#7D786E]">
+                    Shared with neighbours while a borrow request is being
+                    considered. Enter your area or residence, not a full
+                    street address.
+                  </p>
+                </div>
+
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
                     Preferred method
@@ -425,13 +494,13 @@ export default function AccountPage({
 
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
-                    Phone / WhatsApp / Pickup note
+                    Preferred contact details
                   </label>
                   <input
                     type="text"
                     value={contactDetails}
                     onChange={(e) => setContactDetails(e.target.value)}
-                    placeholder="e.g., +91 98765 43210 · Gate 2, Beltola"
+                    placeholder="e.g., an email address"
                     className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
                   />
                 </div>

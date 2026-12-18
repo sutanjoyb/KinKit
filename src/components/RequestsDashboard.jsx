@@ -84,7 +84,7 @@ export default function RequestsDashboard({ refreshKey }) {
             id,
             title,
             owner_id,
-            profiles!items_owner_id_fkey ( full_name, contact_preference, contact_details )
+            profiles!items_owner_id_fkey ( full_name, home_place, phone_number, contact_preference, contact_details )
           )
         `,
         )
@@ -117,7 +117,7 @@ export default function RequestsDashboard({ refreshKey }) {
             borrower_message,
             created_at,
             items ( id, title, owner_id ),
-            profiles!borrow_requests_borrower_id_fkey ( full_name, contact_preference, contact_details )
+            profiles!borrow_requests_borrower_id_fkey ( full_name, home_place, phone_number, contact_preference, contact_details )
           `,
           )
           .in("item_id", itemIds)
@@ -433,6 +433,24 @@ export default function RequestsDashboard({ refreshKey }) {
                       <p className="text-sm text-[#4E4A42] italic">
                         “{req.borrower_message}”
                       </p>
+                    )}
+
+                    {otherPerson?.home_place && (
+                      <div className="pt-1">
+                        <div className="inline-flex flex-wrap items-center gap-2 rounded-xl bg-[#F2EFE9] border border-[#E2DDD3] px-3.5 py-2 text-xs text-[#1B2A22]">
+                          <span className="font-semibold">Lives in:</span>
+                          <span>{otherPerson.home_place}</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {showContact && otherPerson?.phone_number && (
+                      <div className="pt-1">
+                        <div className="inline-flex flex-wrap items-center gap-2 rounded-xl bg-[#ECF4EE] border border-[#C4DACB] px-3.5 py-2 text-xs text-[#1B2A22]">
+                          <span className="font-semibold">Phone:</span>
+                          <span>{otherPerson.phone_number}</span>
+                        </div>
+                      </div>
                     )}
 
                     {showContact && otherPerson?.contact_details && (

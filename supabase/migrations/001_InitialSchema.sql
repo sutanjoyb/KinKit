@@ -1,0 +1,499 @@
+-- 1. Ensure btree_gist is available in extensions (Supabase default) and on search_path
+create extension if not exists btree_gist with schema extensions;
+set search_path to public, extensions;
+
+-- 2. Immutable helper for inclusive daterange in EXCLUDE constraints
+create or replace function public.inclusive_daterange(p_start date, p_end date)
+returns daterange
+language sql
+immutable
+strict
+as $$
+  select daterange(p_start, p_end + 1, '[)');
+$$;
+
+-- 3. Clean up any partial types/tables if the previous script stopped partway
+drop table if exists public.moderation_reports cascade;
+drop table if exists public.notifications cascade;
+drop table if exists public.reviews cascade;
+drop table if exists public.borrow_requests cascade;
+drop table if exists public.item_unavailability cascade;
+drop table if exists public.item_photos cascade;
+drop table if exists public.items cascade;
+drop table if exists public.profiles cascade;
+drop table if exists public.localities cascade;
+
+drop type if exists public.report_status cascade;
+drop type if exists public.report_target_type cascade;
+drop type if exists public.unavailability_reason cascade;
+drop type if exists public.borrow_status cascade;
+drop type if exists public.item_condition cascade;
+drop type if exists public.item_category cascade;
+
+-- 4. Enums
+create type public.item_category as enum (
+  'tools',
+  'ladders_outdoor',
+  'books_media',
+  'camping_travel',
+  'kitchen_appliances',
+  'other'
+);
+
+create type public.item_condition as enum (
+  'new',
+  'like_new',
+  'good',
+  'fair'
+);
+
+create type public.borrow_status as enum (
+  'pending',
+  'approved',
+  'rejected',
+  'cancelled',
+  'active',
+  'returned_by_borrower',
+  'completed',
+  'disputed'
+);
+
+create type public.unavailability_reason as enum (
+  'owner_block',
+  'booked'
+);
+
+create type public.report_target_type as enum (
+  'user',
+  'item',
+  'borrow_request'
+);
+
+create type public.report_status as enum (
+  'open',
+  'under_review',
+  'resolved',
+  'dismissed'
+);
+
+-- 5. Localities
+create table public.localities (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  city text not null,
+  postal_code text,
+  created_at timestamptz not null default now(),
+  unique (name, city)
+);
+
+-- 6. Profiles (1:1 with auth.users)
+create table public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  full_name text not null,
+  avatar_url text,
+  locality_id uuid references public.localities (id) on delete set null,
+  contact_preference text not null default 'in_app',
+  contact_details text,
+  bio text,
+  is_suspended boolean not null default false,
+  is_admin boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, full_name, avatar_url)
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+    new.raw_user_meta_data->>'avatar_url'
+  );
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- 7. Items
+create table public.items (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.profiles (id) on delete cascade,
+  locality_id uuid not null references public.localities (id) on delete restrict,
+  title text not null,
+  description text not null,
+  category public.item_category not null default 'other',
+  condition public.item_condition not null default 'good',
+  borrowing_conditions text,
+  deposit_amount numeric(10, 2) not null default 0 check (deposit_amount >= 0),
+  max_borrow_days int check (max_borrow_days is null or max_borrow_days > 0),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 8. Item Photos
+create table public.item_photos (
+  id uuid primary key default gen_random_uuid(),
+  item_id uuid not null references public.items (id) on delete cascade,
+  storage_path text not null,
+  display_order int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- 9. Item Unavailability (with GiST exclusion constraint preventing overlapping dates)
+create table public.item_unavailability (
+  id uuid primary key default gen_random_uuid(),
+  item_id uuid not null references public.items (id) on delete cascade,
+  start_date date not null,
+  end_date date not null,
+  reason public.unavailability_reason not null default 'owner_block',
+  created_at timestamptz not null default now(),
+  constraint valid_date_range check (end_date >= start_date),
+  constraint no_overlapping_unavailability exclude using gist (
+    item_id with =,
+    public.inclusive_daterange(start_date, end_date) with &&
+  )
+);
+
+-- 10. Borrow Requests
+create table public.borrow_requests (
+  id uuid primary key default gen_random_uuid(),
+  item_id uuid not null references public.items (id) on delete cascade,
+  borrower_id uuid not null references public.profiles (id) on delete cascade,
+  start_date date not null,
+  end_date date not null,
+  due_date date not null,
+  status public.borrow_status not null default 'pending',
+  deposit_agreed numeric(10, 2) not null default 0 check (deposit_agreed >= 0),
+  borrower_message text,
+  owner_note text,
+  pickup_condition_note text,
+  return_condition_note text,
+  picked_up_at timestamptz,
+  returned_by_borrower_at timestamptz,
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint valid_borrow_dates check (end_date >= start_date and due_date >= start_date)
+);
+
+create or replace function public.prevent_self_borrow()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_owner_id uuid;
+begin
+  select owner_id into v_owner_id from public.items where id = new.item_id;
+  if v_owner_id = new.borrower_id then
+    raise exception 'Borrowers cannot request their own item';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger trg_prevent_self_borrow
+  before insert or update of item_id, borrower_id on public.borrow_requests
+  for each row execute function public.prevent_self_borrow();
+
+-- 11. Reviews
+create table public.reviews (
+  id uuid primary key default gen_random_uuid(),
+  borrow_request_id uuid not null references public.borrow_requests (id) on delete cascade,
+  reviewer_id uuid not null references public.profiles (id) on delete cascade,
+  reviewee_id uuid not null references public.profiles (id) on delete cascade,
+  rating int not null check (rating between 1 and 5),
+  comment text,
+  created_at timestamptz not null default now(),
+  constraint distinct_reviewer_reviewee check (reviewer_id <> reviewee_id),
+  unique (borrow_request_id, reviewer_id)
+);
+
+-- 12. Notifications
+create table public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  title text not null,
+  body text not null,
+  link_path text,
+  is_read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+-- 13. Moderation Reports
+create table public.moderation_reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null references public.profiles (id) on delete cascade,
+  target_type public.report_target_type not null,
+  target_id uuid not null,
+  reason text not null,
+  status public.report_status not null default 'open',
+  moderator_notes text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 14. Indexes
+create index idx_profiles_locality on public.profiles (locality_id);
+create index idx_items_locality_active on public.items (locality_id, is_active);
+create index idx_items_owner on public.items (owner_id);
+create index idx_items_category on public.items (category);
+create index idx_borrow_requests_item_status on public.borrow_requests (item_id, status);
+create index idx_borrow_requests_borrower on public.borrow_requests (borrower_id);
+create index idx_notifications_user_unread on public.notifications (user_id, is_read, created_at desc);
+create index idx_moderation_reports_status on public.moderation_reports (status, created_at desc);
+
+-- ==========================================
+-- 1. ENABLE RLS ON ALL TABLES
+-- (Locks everything down by default)
+-- ==========================================
+alter table public.localities enable row level security;
+alter table public.profiles enable row level security;
+alter table public.items enable row level security;
+alter table public.item_photos enable row level security;
+alter table public.item_unavailability enable row level security;
+alter table public.borrow_requests enable row level security;
+alter table public.reviews enable row level security;
+alter table public.notifications enable row level security;
+alter table public.moderation_reports enable row level security;
+
+-- Helper function to check if current user is an admin
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    (select is_admin from public.profiles where id = auth.uid()),
+    false
+  );
+$$;
+
+-- ==========================================
+-- 2. LOCALITIES POLICIES
+-- ==========================================
+create policy "Anyone can view localities"
+  on public.localities for select
+  to anon, authenticated
+  using (true);
+
+create policy "Admins can manage localities"
+  on public.localities for all
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- ==========================================
+-- 3. PROFILES POLICIES
+-- ==========================================
+create policy "Anyone can view profiles"
+  on public.profiles for select
+  to anon, authenticated
+  using (true);
+
+create policy "Users can update their own profile"
+  on public.profiles for update
+  to authenticated
+  using (id = auth.uid())
+  with check (id = auth.uid());
+
+-- ==========================================
+-- 4. ITEMS POLICIES
+-- ==========================================
+create policy "Anyone can view active items"
+  on public.items for select
+  to anon, authenticated
+  using (is_active = true);
+
+create policy "Owners can view all their own items (even inactive)"
+  on public.items for select
+  to authenticated
+  using (owner_id = auth.uid());
+
+create policy "Authenticated users can list items as themselves"
+  on public.items for insert
+  to authenticated
+  with check (owner_id = auth.uid());
+
+create policy "Owners can update their own items"
+  on public.items for update
+  to authenticated
+  using (owner_id = auth.uid())
+  with check (owner_id = auth.uid());
+
+create policy "Owners can delete their own items"
+  on public.items for delete
+  to authenticated
+  using (owner_id = auth.uid());
+
+-- ==========================================
+-- 5. ITEM PHOTOS POLICIES
+-- ==========================================
+create policy "Anyone can view photos of visible items"
+  on public.item_photos for select
+  to anon, authenticated
+  using (
+    exists (
+      select 1 from public.items
+      where items.id = item_photos.item_id
+      and (items.is_active = true or items.owner_id = auth.uid())
+    )
+  );
+
+create policy "Owners can add photos to their own items"
+  on public.item_photos for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from public.items
+      where items.id = item_photos.item_id
+      and items.owner_id = auth.uid()
+    )
+  );
+
+create policy "Owners can delete photos from their own items"
+  on public.item_photos for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from public.items
+      where items.id = item_photos.item_id
+      and items.owner_id = auth.uid()
+    )
+  );
+
+-- ==========================================
+-- 6. ITEM UNAVAILABILITY POLICIES
+-- ==========================================
+create policy "Anyone can view item unavailability"
+  on public.item_unavailability for select
+  to anon, authenticated
+  using (true);
+
+create policy "Owners can manage unavailability for their own items"
+  on public.item_unavailability for all
+  to authenticated
+  using (
+    exists (
+      select 1 from public.items
+      where items.id = item_unavailability.item_id
+      and items.owner_id = auth.uid()
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.items
+      where items.id = item_unavailability.item_id
+      and items.owner_id = auth.uid()
+    )
+  );
+
+-- ==========================================
+-- 7. BORROW REQUESTS POLICIES
+-- ==========================================
+-- Note: No 'anon' policy means logged-out users are completely blocked!
+create policy "Borrowers and item owners can view relevant requests"
+  on public.borrow_requests for select
+  to authenticated
+  using (
+    borrower_id = auth.uid()
+    or exists (
+      select 1 from public.items
+      where items.id = borrow_requests.item_id
+      and items.owner_id = auth.uid()
+    )
+  );
+
+create policy "Authenticated users can request active items"
+  on public.borrow_requests for insert
+  to authenticated
+  with check (
+    borrower_id = auth.uid()
+    and status = 'pending'
+    and exists (
+      select 1 from public.items
+      where items.id = borrow_requests.item_id
+      and items.is_active = true
+    )
+  );
+
+create policy "Borrowers and owners can update their requests"
+  on public.borrow_requests for update
+  to authenticated
+  using (
+    borrower_id = auth.uid()
+    or exists (
+      select 1 from public.items
+      where items.id = borrow_requests.item_id
+      and items.owner_id = auth.uid()
+    )
+  );
+
+-- ==========================================
+-- 8. REVIEWS POLICIES
+-- ==========================================
+create policy "Anyone can view reviews"
+  on public.reviews for select
+  to anon, authenticated
+  using (true);
+
+create policy "Participants can review completed requests"
+  on public.reviews for insert
+  to authenticated
+  with check (
+    reviewer_id = auth.uid()
+    and exists (
+      select 1 from public.borrow_requests br
+      join public.items i on i.id = br.item_id
+      where br.id = reviews.borrow_request_id
+      and br.status = 'completed'
+      and (
+        (br.borrower_id = auth.uid() and i.owner_id = reviews.reviewee_id)
+        or (i.owner_id = auth.uid() and br.borrower_id = reviews.reviewee_id)
+      )
+    )
+  );
+
+-- ==========================================
+-- 9. NOTIFICATIONS POLICIES
+-- ==========================================
+create policy "Users can view their own notifications"
+  on public.notifications for select
+  to authenticated
+  using (user_id = auth.uid());
+
+create policy "Users can mark their own notifications read"
+  on public.notifications for update
+  to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
+-- ==========================================
+-- 10. MODERATION REPORTS POLICIES
+-- ==========================================
+create policy "Authenticated users can submit reports"
+  on public.moderation_reports for insert
+  to authenticated
+  with check (reporter_id = auth.uid());
+
+create policy "Users can view own reports; admins view all"
+  on public.moderation_reports for select
+  to authenticated
+  using (reporter_id = auth.uid() or public.is_admin());
+
+create policy "Admins can update reports"
+  on public.moderation_reports for update
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());

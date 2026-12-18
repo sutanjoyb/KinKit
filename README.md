@@ -39,8 +39,8 @@ personal contact details private until a lending request is approved.
 - Email and password sign-up and sign-in through Supabase Auth.
 - Email confirmation flow where enabled by the Supabase project.
 - Forgot-password email request.
-- Account page for editing profile information, locality, bio, and preferred
-  handoff/contact details.
+- Account page for editing profile information, locality, bio, a required
+  phone number, and preferred handoff/contact details.
 - Item listings with a description, category, condition, locality, deposit,
   maximum borrow duration, optional pickup information, and optional photo.
 - Listing owners can remove their own listings.
@@ -154,7 +154,9 @@ alone is not a security boundary.
 ### Update account details
 
 The Account page provides editable profile and handoff fields, plus summary
-counts for listed items and incoming/outgoing borrowing activity.
+counts for listed items and incoming/outgoing borrowing activity. A valid phone
+number must be saved in the profile before a member can create a listing or
+send a borrow request.
 
 ## Application structure
 
@@ -207,15 +209,16 @@ src/
 ## Supabase requirements
 
 The application source expects the following Supabase resources. The repository
-contains the client integration but does not include SQL migrations or a
-database bootstrap script; configure the schema and access policies in the
-Supabase project.
+does not include a database bootstrap script; configure the schema and access
+policies in the Supabase project. Apply
+Apply the migrations in `supabase/migrations/` to add the `phone_number` and
+`home_place` profile fields before deploying this version.
 
 ### Tables and fields referenced by the client
 
 | Table | Fields and relationships referenced |
 | --- | --- |
-| `profiles` | `id`, `full_name`, `avatar_url`, `locality_id`, `contact_preference`, `contact_details`, `bio`, `is_suspended`, `is_admin`. The profile ID is matched to the authenticated user ID. |
+| `profiles` | `id`, `full_name`, `avatar_url`, `locality_id`, `home_place`, `phone_number`, `contact_preference`, `contact_details`, `bio`, `is_suspended`, `is_admin`. The profile ID is matched to the authenticated user ID. |
 | `localities` | `id`, `name`, `city`. Used to populate locality selectors. |
 | `items` | `id`, `owner_id`, `locality_id`, `title`, `description`, `category`, `condition`, `deposit_amount`, `max_borrow_days`, `borrowing_conditions`, `is_active`, `created_at`. |
 | `item_photos` | `id`, `item_id`, `storage_path`, `display_order`. The catalog reads photos associated with listings. |
@@ -247,6 +250,11 @@ available to users. At a minimum, policies should:
   fields appropriate for public display.
 - Restrict listing creation, editing, and deletion to the authenticated owner.
 - Restrict profile updates to the profile owner.
+- Keep `phone_number` private and expose it to the other party only after a
+  borrow request is approved.
+- Expose a member's `home_place` to the other party in the borrow request form
+  and request dashboard; members should enter an area or residence rather than
+  a full street address.
 - Restrict borrow request creation to the authenticated borrower and protect
   status transitions so only the relevant borrower or item owner can perform
   them.

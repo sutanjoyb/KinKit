@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiUploadCloud, FiX } from "react-icons/fi";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../context/AuthContext";
+import { isValidPhoneNumber } from "../lib/phoneNumber";
 
 const CATEGORIES = [
   { value: "tools", label: "Tools" },
@@ -19,7 +20,12 @@ const CONDITIONS = [
   { value: "fair", label: "Fair" },
 ];
 
-export default function AddItemModal({ isOpen, onClose, onCreated }) {
+export default function AddItemModal({
+  isOpen,
+  onClose,
+  onCreated,
+  onGoToAccount,
+}) {
   const { user, profile } = useAuth();
   const [localities, setLocalities] = useState([]);
   const [title, setTitle] = useState("");
@@ -76,6 +82,13 @@ export default function AddItemModal({ isOpen, onClose, onCreated }) {
   async function handleSubmit(e) {
     e.preventDefault();
     if (!user) return;
+
+    if (!isValidPhoneNumber(profile?.phone_number)) {
+      setErrorMsg(
+        "Add a valid phone number to your profile before listing an item.",
+      );
+      return;
+    }
 
     setSubmitting(true);
     setErrorMsg("");
@@ -167,6 +180,15 @@ export default function AddItemModal({ isOpen, onClose, onCreated }) {
         {errorMsg && (
           <div className="mt-5 rounded-xl border border-[#E6B8AE] bg-[#FDF2EF] px-4 py-3 text-sm text-[#9A3A28]">
             {errorMsg}
+            {!isValidPhoneNumber(profile?.phone_number) && (
+              <button
+                type="button"
+                onClick={onGoToAccount}
+                className="ml-2 font-semibold underline underline-offset-2 cursor-pointer"
+              >
+                Add it in your profile
+              </button>
+            )}
           </div>
         )}
 

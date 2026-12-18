@@ -2,17 +2,22 @@ import { useEffect, useState } from "react";
 import { FiCalendar, FiMapPin, FiX } from "react-icons/fi";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../context/AuthContext";
+import { isValidPhoneNumber } from "../lib/phoneNumber";
 
 export default function BorrowRequestModal({
   item,
   isOpen,
   onClose,
   onRequested,
+  onGoToAccount,
 }) {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [message, setMessage] = useState("");
+  const [ownerHomePlace, setOwnerHomePlace] = useState("");
+  const [loadingHomePlace, setLoadingHomePlace] = useState(false);
+  const [homePlaceError, setHomePlaceError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -25,11 +30,48 @@ export default function BorrowRequestModal({
     setErrorMsg("");
   }, [isOpen, item?.id]);
 
+  useEffect(() => {
+    if (!isOpen || !item?.owner_id) return;
+
+    let isCurrentRequest = true;
+    setOwnerHomePlace("");
+    setHomePlaceError("");
+    setLoadingHomePlace(true);
+
+    async function loadOwnerHomePlace() {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("home_place")
+        .eq("id", item.owner_id)
+        .maybeSingle();
+
+      if (!isCurrentRequest) return;
+      if (error) {
+        setHomePlaceError(`Could not load the owner's place: ${error.message}`);
+      } else {
+        setOwnerHomePlace(data?.home_place || "");
+      }
+      setLoadingHomePlace(false);
+    }
+
+    loadOwnerHomePlace();
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [isOpen, item?.owner_id]);
+
   if (!isOpen || !item) return null;
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!user) return;
+
+    if (!isValidPhoneNumber(profile?.phone_number)) {
+      setErrorMsg(
+        "Add a valid phone number to your profile before requesting to borrow.",
+      );
+      return;
+    }
 
     if (endDate < startDate) {
       setErrorMsg("Return date needs to be on or after the start date.");
@@ -92,6 +134,17 @@ export default function BorrowRequestModal({
             <FiMapPin className="h-3.5 w-3.5 text-[#5B7062]" />
             {item.localities?.name || "Local"}
           </span>
+          {loadingHomePlace ? (
+            <span className="inline-flex items-center gap-1">
+              <FiMapPin className="h-3.5 w-3.5 text-[#5B7062]" />
+              Loading owner&apos;s place…
+            </span>
+          ) : ownerHomePlace ? (
+            <span className="inline-flex items-center gap-1">
+              <FiMapPin className="h-3.5 w-3.5 text-[#5B7062]" />
+              Owner lives in {ownerHomePlace}
+            </span>
+          ) : null}
           <span className="rounded-full bg-[#F2EFE9] px-2.5 py-0.5 font-medium text-[#1B2A22]">
             {Number(item.deposit_amount) > 0
               ? `₹${item.deposit_amount} refundable deposit`
@@ -102,9 +155,24 @@ export default function BorrowRequestModal({
           )}
         </div>
 
+        {homePlaceError && (
+          <p role="alert" className="mt-3 text-xs text-[#9A3A28]">
+            {homePlaceError}
+          </p>
+        )}
+
         {errorMsg && (
           <div className="mt-4 rounded-xl border border-[#E6B8AE] bg-[#FDF2EF] px-4 py-2.5 text-sm text-[#9A3A28]">
             {errorMsg}
+            {!isValidPhoneNumber(profile?.phone_number) && (
+              <button
+                type="button"
+                onClick={onGoToAccount}
+                className="ml-2 font-semibold underline underline-offset-2 cursor-pointer"
+              >
+                Add it in your profile
+              </button>
+            )}
           </div>
         )}
 

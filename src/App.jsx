@@ -23,6 +23,7 @@ import BorrowRequestModal from "./components/BorrowRequestModal";
 import RequestsDashboard from "./components/RequestsDashboard";
 import AccountPage from "./components/AccountPage";
 import AboutPage from "./components/AboutPage";
+import { isValidPhoneNumber } from "./lib/phoneNumber";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -355,6 +356,30 @@ function AppContent() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function handleOpenAddItem() {
+    if (!user) {
+      setShowAuthModal(true);
+      return;
+    }
+    if (!isValidPhoneNumber(profile?.phone_number)) {
+      goTo("account");
+      return;
+    }
+    setShowAddItemModal(true);
+  }
+
+  function handleRequestBorrow(item) {
+    if (!user) {
+      setShowAuthModal(true);
+      return;
+    }
+    if (!isValidPhoneNumber(profile?.phone_number)) {
+      goTo("account");
+      return;
+    }
+    setSelectedItem(item);
+  }
+
   useEffect(() => {
     if (
       !showAuthModal &&
@@ -613,11 +638,7 @@ function AppContent() {
 
                       <button
                         type="button"
-                        onClick={() =>
-                          user
-                            ? setShowAddItemModal(true)
-                            : setShowAuthModal(true)
-                        }
+                        onClick={handleOpenAddItem}
                         className="rounded-full border border-[#DBD5CA] bg-white px-6 py-3.5 text-sm font-semibold text-[#1B2A22] hover:bg-[#F2EFE9] transition cursor-pointer"
                       >
                         {user ? "List an item" : "Start sharing"}
@@ -941,9 +962,7 @@ function AppContent() {
               <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
                 <button
                   type="button"
-                  onClick={() =>
-                    user ? setShowAddItemModal(true) : setShowAuthModal(true)
-                  }
+                  onClick={handleOpenAddItem}
                   className="rounded-full bg-[#1B2A22] px-8 py-3.5 text-sm font-semibold text-[#FAF8F4] hover:bg-[#B85D3B] transition-colors duration-300 cursor-pointer"
                 >
                   {user ? "List an item" : "Join KinKit"}
@@ -964,9 +983,9 @@ function AppContent() {
           <ItemCatalog
             refreshKey={catalogRefreshKey}
             initialCategory={browseCategory}
-            onOpenAddItem={() => setShowAddItemModal(true)}
+            onOpenAddItem={handleOpenAddItem}
             onRequestAuth={() => setShowAuthModal(true)}
-            onRequestBorrow={(item) => setSelectedItem(item)}
+            onRequestBorrow={handleRequestBorrow}
             onItemDeleted={() => setRequestsRefreshKey((k) => k + 1)}
           />
         )}
@@ -984,7 +1003,7 @@ function AppContent() {
 
         {view === "account" && user && (
           <AccountPage
-            onOpenAddItem={() => setShowAddItemModal(true)}
+            onOpenAddItem={handleOpenAddItem}
             onGoToBrowse={() => goTo("browse", "all")}
             onGoToRequests={() => goTo("requests")}
           />
@@ -1075,7 +1094,7 @@ function AppContent() {
                     <li>
                       <button
                         type="button"
-                        onClick={() => setShowAddItemModal(true)}
+                        onClick={handleOpenAddItem}
                         className="hover:text-white transition cursor-pointer"
                       >
                         List an item
@@ -1239,6 +1258,10 @@ function AppContent() {
       <AddItemModal
         isOpen={showAddItemModal && Boolean(user)}
         onClose={() => setShowAddItemModal(false)}
+        onGoToAccount={() => {
+          setShowAddItemModal(false);
+          goTo("account");
+        }}
         onCreated={() => {
           setCatalogRefreshKey((k) => k + 1);
           goTo("browse", "all");
@@ -1249,6 +1272,10 @@ function AppContent() {
         item={selectedItem}
         isOpen={Boolean(selectedItem) && Boolean(user)}
         onClose={() => setSelectedItem(null)}
+        onGoToAccount={() => {
+          setSelectedItem(null);
+          goTo("account");
+        }}
         onRequested={() => {
           setRequestsRefreshKey((k) => k + 1);
           goTo("requests");
