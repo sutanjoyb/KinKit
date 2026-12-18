@@ -1,8 +1,8 @@
 import { useMemo, useState, useRef } from "react";
 import { FiArrowLeft, FiEye, FiEyeOff } from "react-icons/fi";
-import { LuSprout } from "react-icons/lu";
 import gsap from "gsap";
 import { supabase } from "../lib/supabaseClient";
+import KinKitLogo from "./KinKitLogo";
 
 const MODES = {
   SIGN_IN: "sign_in",
@@ -217,9 +217,7 @@ export default function AuthForm({ onSuccess }) {
         <div className="absolute inset-0 bg-gradient-to-t from-[#16221B]/90 via-[#16221B]/45 to-[#16221B]/30" />
 
         <div className="relative z-10 flex items-center gap-2.5">
-          <div className="h-9 w-9 rounded-full bg-[#FAF8F4] text-[#1B2A22] flex items-center justify-center">
-            <LuSprout className="h-4.5 w-4.5" />
-          </div>
+          <KinKitLogo variant="light" className="h-9 w-9 shadow-sm" />
 
           <span className="font-serif text-xl font-medium tracking-tight">
             KinKit
@@ -247,9 +245,7 @@ export default function AuthForm({ onSuccess }) {
       <div className="md:col-span-7 flex flex-col justify-center px-7 py-10 sm:px-12 lg:px-14">
         {/* MOBILE LOGO */}
         <div className="mb-8 flex items-center gap-2.5 md:hidden">
-          <div className="h-8 w-8 rounded-full bg-[#1B2A22] text-[#FAF8F4] flex items-center justify-center">
-            <LuSprout className="h-4 w-4" />
-          </div>
+          <KinKitLogo className="h-8 w-8" />
 
           <span className="font-serif text-lg font-medium text-[#1B2A22]">
             KinKit
