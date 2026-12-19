@@ -1,8 +1,8 @@
--- 1. Ensure btree_gist is available in extensions (Supabase default) and on search_path
+-- The extension supports range-overlap indexing, and the search path resolves schema objects.
 create extension if not exists btree_gist with schema extensions;
 set search_path to public, extensions;
 
--- 2. Immutable helper for inclusive daterange in EXCLUDE constraints
+-- This helper converts inclusive borrowing dates into ranges for the overlap constraint.
 create or replace function public.inclusive_daterange(p_start date, p_end date)
 returns daterange
 language sql
@@ -12,7 +12,7 @@ as $$
   select daterange(p_start, p_end + 1, '[)');
 $$;
 
--- 3. Clean up any partial types/tables if the previous script stopped partway
+-- This cleanup removes existing application data and schema objects before rebuilding the schema.
 drop table if exists public.moderation_reports cascade;
 drop table if exists public.notifications cascade;
 drop table if exists public.reviews cascade;
@@ -30,7 +30,7 @@ drop type if exists public.borrow_status cascade;
 drop type if exists public.item_condition cascade;
 drop type if exists public.item_category cascade;
 
--- 4. Enums
+-- These enums define the controlled values for listing, borrowing, availability, and moderation states.
 create type public.item_category as enum (
   'tools',
   'ladders_outdoor',
@@ -76,7 +76,7 @@ create type public.report_status as enum (
   'dismissed'
 );
 
--- 5. Localities
+-- The locality table stores neighbourhoods associated with members and listings.
 create table public.localities (
   id uuid primary key default gen_random_uuid(),
   name text not null,
@@ -86,7 +86,7 @@ create table public.localities (
   unique (name, city)
 );
 
--- 6. Profiles (1:1 with auth.users)
+-- The profiles table stores member details linked directly to Supabase Auth users.
 create table public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   full_name text not null,
@@ -101,6 +101,7 @@ create table public.profiles (
   updated_at timestamptz not null default now()
 );
 
+-- This function creates a profile whenever Supabase Auth registers a new account.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -118,12 +119,13 @@ begin
 end;
 $$;
 
+-- The trigger setup remains idempotent when this schema is reapplied.
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
--- 7. Items
+-- The items table stores shareable listings, ownership, location, and borrowing terms.
 create table public.items (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references public.profiles (id) on delete cascade,
@@ -140,7 +142,7 @@ create table public.items (
   updated_at timestamptz not null default now()
 );
 
--- 8. Item Photos
+-- The item_photos table links listings to uploaded photo paths and display order.
 create table public.item_photos (
   id uuid primary key default gen_random_uuid(),
   item_id uuid not null references public.items (id) on delete cascade,
@@ -149,7 +151,7 @@ create table public.item_photos (
   created_at timestamptz not null default now()
 );
 
--- 9. Item Unavailability (with GiST exclusion constraint preventing overlapping dates)
+-- The table tracks owner blocks and bookings while preventing overlapping ranges per item.
 create table public.item_unavailability (
   id uuid primary key default gen_random_uuid(),
   item_id uuid not null references public.items (id) on delete cascade,
@@ -164,7 +166,7 @@ create table public.item_unavailability (
   )
 );
 
--- 10. Borrow Requests
+-- The borrow_requests table stores borrowers, request status, and requested dates.
 create table public.borrow_requests (
   id uuid primary key default gen_random_uuid(),
   item_id uuid not null references public.items (id) on delete cascade,
@@ -186,6 +188,7 @@ create table public.borrow_requests (
   constraint valid_borrow_dates check (end_date >= start_date and due_date >= start_date)
 );
 
+-- This function rejects requests where the borrower also owns the requested item.
 create or replace function public.prevent_self_borrow()
 returns trigger
 language plpgsql
@@ -202,11 +205,12 @@ begin
 end;
 $$;
 
+-- This trigger enforces the self-borrow rule on inserts and item or borrower changes.
 create trigger trg_prevent_self_borrow
   before insert or update of item_id, borrower_id on public.borrow_requests
   for each row execute function public.prevent_self_borrow();
 
--- 11. Reviews
+-- The reviews table allows each participant one rating for a completed request.
 create table public.reviews (
   id uuid primary key default gen_random_uuid(),
   borrow_request_id uuid not null references public.borrow_requests (id) on delete cascade,
@@ -219,7 +223,7 @@ create table public.reviews (
   unique (borrow_request_id, reviewer_id)
 );
 
--- 12. Notifications
+-- The notifications table stores user-specific messages and their read state.
 create table public.notifications (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles (id) on delete cascade,
@@ -230,7 +234,7 @@ create table public.notifications (
   created_at timestamptz not null default now()
 );
 
--- 13. Moderation Reports
+-- The moderation_reports table records reports about users, items, or requests.
 create table public.moderation_reports (
   id uuid primary key default gen_random_uuid(),
   reporter_id uuid not null references public.profiles (id) on delete cascade,
@@ -243,7 +247,7 @@ create table public.moderation_reports (
   updated_at timestamptz not null default now()
 );
 
--- 14. Indexes
+-- These indexes speed up locality, ownership, status, and unread-notification lookups.
 create index idx_profiles_locality on public.profiles (locality_id);
 create index idx_items_locality_active on public.items (locality_id, is_active);
 create index idx_items_owner on public.items (owner_id);
@@ -253,10 +257,7 @@ create index idx_borrow_requests_borrower on public.borrow_requests (borrower_id
 create index idx_notifications_user_unread on public.notifications (user_id, is_read, created_at desc);
 create index idx_moderation_reports_status on public.moderation_reports (status, created_at desc);
 
--- ==========================================
--- 1. ENABLE RLS ON ALL TABLES
--- (Locks everything down by default)
--- ==========================================
+-- Row-level security requires policies before application roles can access these tables.
 alter table public.localities enable row level security;
 alter table public.profiles enable row level security;
 alter table public.items enable row level security;
@@ -267,7 +268,7 @@ alter table public.reviews enable row level security;
 alter table public.notifications enable row level security;
 alter table public.moderation_reports enable row level security;
 
--- Helper function to check if current user is an admin
+-- This helper lets policies check administrator privileges without exposing privileged rows.
 create or replace function public.is_admin()
 returns boolean
 language sql
@@ -280,9 +281,7 @@ as $$
   );
 $$;
 
--- ==========================================
--- 2. LOCALITIES POLICIES
--- ==========================================
+-- These policies make locality options discoverable and reserve locality management for admins.
 create policy "Anyone can view localities"
   on public.localities for select
   to anon, authenticated
@@ -294,9 +293,7 @@ create policy "Admins can manage localities"
   using (public.is_admin())
   with check (public.is_admin());
 
--- ==========================================
--- 3. PROFILES POLICIES
--- ==========================================
+-- These policies enable profile discovery and limit profile edits to the authenticated owner.
 create policy "Anyone can view profiles"
   on public.profiles for select
   to anon, authenticated
@@ -308,9 +305,7 @@ create policy "Users can update their own profile"
   using (id = auth.uid())
   with check (id = auth.uid());
 
--- ==========================================
--- 4. ITEMS POLICIES
--- ==========================================
+-- These policies expose active listings publicly and limit listing changes to their owners.
 create policy "Anyone can view active items"
   on public.items for select
   to anon, authenticated
@@ -337,9 +332,7 @@ create policy "Owners can delete their own items"
   to authenticated
   using (owner_id = auth.uid());
 
--- ==========================================
--- 5. ITEM PHOTOS POLICIES
--- ==========================================
+-- These policies show photos for visible listings and let owners manage their own photos.
 create policy "Anyone can view photos of visible items"
   on public.item_photos for select
   to anon, authenticated
@@ -373,9 +366,7 @@ create policy "Owners can delete photos from their own items"
     )
   );
 
--- ==========================================
--- 6. ITEM UNAVAILABILITY POLICIES
--- ==========================================
+-- These policies expose availability and let only item owners manage date blocks.
 create policy "Anyone can view item unavailability"
   on public.item_unavailability for select
   to anon, authenticated
@@ -399,10 +390,7 @@ create policy "Owners can manage unavailability for their own items"
     )
   );
 
--- ==========================================
--- 7. BORROW REQUESTS POLICIES
--- ==========================================
--- Note: No 'anon' policy means logged-out users are completely blocked!
+-- These policies restrict request access to authenticated borrowers and item owners.
 create policy "Borrowers and item owners can view relevant requests"
   on public.borrow_requests for select
   to authenticated
@@ -440,9 +428,7 @@ create policy "Borrowers and owners can update their requests"
     )
   );
 
--- ==========================================
--- 8. REVIEWS POLICIES
--- ==========================================
+-- These policies publish reviews and permit participants in completed requests to submit them.
 create policy "Anyone can view reviews"
   on public.reviews for select
   to anon, authenticated
@@ -465,9 +451,7 @@ create policy "Participants can review completed requests"
     )
   );
 
--- ==========================================
--- 9. NOTIFICATIONS POLICIES
--- ==========================================
+-- These policies keep notifications private to recipients and let them mark messages as read.
 create policy "Users can view their own notifications"
   on public.notifications for select
   to authenticated
@@ -479,9 +463,7 @@ create policy "Users can mark their own notifications read"
   using (user_id = auth.uid())
   with check (user_id = auth.uid());
 
--- ==========================================
--- 10. MODERATION REPORTS POLICIES
--- ==========================================
+-- These policies let members submit and view reports while reserving review actions for admins.
 create policy "Authenticated users can submit reports"
   on public.moderation_reports for insert
   to authenticated

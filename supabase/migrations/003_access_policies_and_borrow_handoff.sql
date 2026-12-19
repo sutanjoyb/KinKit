@@ -1,11 +1,14 @@
+-- These grants provide schema and read access required by the client-facing catalog.
 grant usage on schema public to anon, authenticated;
 grant select on table public.items to anon, authenticated;
 grant select on table public.localities to anon, authenticated;
 grant select on table public.profiles to anon, authenticated;
 grant select on table public.item_photos to anon, authenticated;
 
+-- Row-level security applies the listing visibility policies to item queries.
 alter table public.items enable row level security;
 
+-- These policies show active listings publicly and owners' listings to their owners.
 drop policy if exists "Anyone can view active items" on public.items;
 create policy "Anyone can view active items"
   on public.items
@@ -20,11 +23,13 @@ create policy "Owners can view own items"
   to authenticated
   using (auth.uid() = owner_id);
 
+-- These grants provide authenticated users the operations needed for item, photo, request, and availability workflows.
 grant insert, update, delete on table public.items to authenticated;
 grant insert, update, delete on table public.item_photos to authenticated;
 grant select, insert, update, delete on table public.borrow_requests to authenticated;
 grant select, insert, update, delete on table public.item_unavailability to authenticated;
 
+-- These policies associate listing creation and edits with the authenticated owner.
 drop policy if exists "Authenticated users can insert own items" on public.items;
 create policy "Authenticated users can insert own items"
   on public.items
@@ -47,6 +52,7 @@ create policy "Owners can delete own items"
   to authenticated
   using (auth.uid() = owner_id);
 
+-- These policies apply listing visibility and ownership rules to photo records.
 alter table public.item_photos enable row level security;
 
 drop policy if exists "Anyone can view item photos" on public.item_photos;
@@ -76,7 +82,8 @@ create policy "Owners can manage own item photos"
     )
   );
 
-  grant usage on schema public to authenticated;
+-- These grants and policies allow members to update their own profiles under row-level security.
+grant usage on schema public to authenticated;
 grant update on table public.profiles to authenticated;
 
 alter table public.profiles enable row level security;
@@ -89,23 +96,28 @@ create policy "Users can update own profile"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
-  alter table public.borrow_requests
+-- These columns store pickup, return, and contact details for request handoffs.
+alter table public.borrow_requests
   add column if not exists pickup_location text,
   add column if not exists return_location text,
   add column if not exists handoff_time text,
   add column if not exists owner_contact_phone text,
   add column if not exists owner_handoff_note text;
 
+-- This column stores each member's phone number for requests and handoff coordination.
 alter table public.profiles
 add column if not exists phone_number text;
 
+-- This column stores a neighbourhood or residence label for local handoff coordination.
 alter table public.profiles
 add column if not exists home_place text;
 
+-- These columns store agreed pickup and return times for approved requests.
 alter table public.borrow_requests
   add column if not exists pickup_at timestamptz,
   add column if not exists return_at timestamptz;
 
+-- This function completes a return atomically after the lender verifies the borrower's return.
 create or replace function public.confirm_borrow_return(p_request_id uuid)
 returns void
 language plpgsql
@@ -155,10 +167,11 @@ begin
 end;
 $$;
 
+-- These grants limit the return-confirmation function to signed-in users.
 revoke all on function public.confirm_borrow_return(uuid) from public;
 grant execute on function public.confirm_borrow_return(uuid) to authenticated;
 
+-- These columns store member-preferred times as defaults for the lender's handoff form.
 alter table public.profiles
   add column if not exists preferred_pickup_time time,
   add column if not exists preferred_return_time time;
-
