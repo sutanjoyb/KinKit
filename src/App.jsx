@@ -179,6 +179,7 @@ function AppContent() {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [catalogRefreshKey, setCatalogRefreshKey] = useState(0);
   const [selectedItem, setSelectedItem] = useState(null);
+  const [selectedBorrowRequest, setSelectedBorrowRequest] = useState(null);
   const [requestsRefreshKey, setRequestsRefreshKey] = useState(0);
 
   const [activeStoryIndex, setActiveStoryIndex] = useState(0);
@@ -209,6 +210,7 @@ function AppContent() {
 
     if (!loading && wasSignedIn && !user) {
       setSelectedItem(null);
+      setSelectedBorrowRequest(null);
       setShowAddItemModal(false);
       setView("home");
       setShowLogoutModal(true);
@@ -219,6 +221,7 @@ function AppContent() {
   async function handleSignOut() {
     await signOut();
     setSelectedItem(null);
+    setSelectedBorrowRequest(null);
     setShowAddItemModal(false);
     setView("home");
     setShowLogoutModal(true);
@@ -368,7 +371,7 @@ function AppContent() {
     setShowAddItemModal(true);
   }
 
-  function handleRequestBorrow(item) {
+  function handleRequestBorrow(item, existingRequest = null) {
     if (!user) {
       setShowAuthModal(true);
       return;
@@ -378,6 +381,7 @@ function AppContent() {
       return;
     }
     setSelectedItem(item);
+    setSelectedBorrowRequest(existingRequest);
   }
 
   useEffect(() => {
@@ -998,7 +1002,10 @@ function AppContent() {
         )}
 
         {view === "requests" && user && (
-          <RequestsDashboard refreshKey={requestsRefreshKey} />
+          <RequestsDashboard
+            refreshKey={requestsRefreshKey}
+            onRequestBorrow={handleRequestBorrow}
+          />
         )}
 
         {view === "account" && user && (
@@ -1270,15 +1277,20 @@ function AppContent() {
 
       <BorrowRequestModal
         item={selectedItem}
+        existingRequest={selectedBorrowRequest}
         isOpen={Boolean(selectedItem) && Boolean(user)}
-        onClose={() => setSelectedItem(null)}
+        onClose={() => {
+          setSelectedItem(null);
+          setSelectedBorrowRequest(null);
+        }}
         onGoToAccount={() => {
           setSelectedItem(null);
+          setSelectedBorrowRequest(null);
           goTo("account");
         }}
         onRequested={() => {
+          setCatalogRefreshKey((k) => k + 1);
           setRequestsRefreshKey((k) => k + 1);
-          goTo("requests");
         }}
       />
     </div>

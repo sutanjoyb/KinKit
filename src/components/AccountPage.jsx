@@ -18,13 +18,6 @@ import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../context/AuthContext";
 import { isValidPhoneNumber } from "../lib/phoneNumber";
 
-const CONTACT_OPTIONS = [
-  { value: "whatsapp", label: "WhatsApp" },
-  { value: "phone", label: "Phone call" },
-  { value: "email", label: "Email" },
-  { value: "in_person", label: "Meet at landmark" },
-];
-
 export default function AccountPage({
   onOpenAddItem,
   onGoToBrowse,
@@ -38,8 +31,8 @@ export default function AccountPage({
   const [bio, setBio] = useState("");
   const [homePlace, setHomePlace] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
-  const [contactPreference, setContactPreference] = useState("whatsapp");
-  const [contactDetails, setContactDetails] = useState("");
+  const [preferredPickupTime, setPreferredPickupTime] = useState("");
+  const [preferredReturnTime, setPreferredReturnTime] = useState("");
 
   const [stats, setStats] = useState({
     listedCount: 0,
@@ -67,8 +60,8 @@ export default function AccountPage({
     setBio(profile.bio || "");
     setHomePlace(profile.home_place || "");
     setPhoneNumber(profile.phone_number || "");
-    setContactPreference(profile.contact_preference || "whatsapp");
-    setContactDetails(profile.contact_details || "");
+    setPreferredPickupTime(profile.preferred_pickup_time?.slice(0, 5) || "");
+    setPreferredReturnTime(profile.preferred_return_time?.slice(0, 5) || "");
   }, [profile]);
 
   useEffect(() => {
@@ -127,8 +120,8 @@ export default function AccountPage({
         bio: bio.trim() || null,
         home_place: homePlace.trim() || null,
         phone_number: phoneNumber.trim(),
-        contact_preference: contactPreference,
-        contact_details: contactDetails.trim() || null,
+        preferred_pickup_time: preferredPickupTime || null,
+        preferred_return_time: preferredReturnTime || null,
       })
       .eq("id", user.id);
 
@@ -159,6 +152,22 @@ export default function AccountPage({
     .toUpperCase();
 
   const currentLocality = localities.find((l) => l.id === localityId);
+  const profileChecklist = [
+    { label: "Full name", complete: Boolean(fullName.trim()) },
+    { label: "Home locality", complete: Boolean(localityId) },
+    {
+      label: "Valid phone number",
+      complete: isValidPhoneNumber(phoneNumber),
+    },
+    { label: "Neighbourhood / residence", complete: Boolean(homePlace.trim()) },
+    { label: "Short introduction", complete: Boolean(bio.trim()) },
+  ];
+  const completedProfileFields = profileChecklist.filter(
+    (field) => field.complete,
+  ).length;
+  const profileCompletion = Math.round(
+    (completedProfileFields / profileChecklist.length) * 100,
+  );
   const memberSince = user.created_at
     ? new Date(user.created_at).toLocaleDateString("en-IN", {
         month: "long",
@@ -169,8 +178,8 @@ export default function AccountPage({
   return (
     <div className="w-full min-h-screen bg-[#F6F3ED] animate-page-enter">
       {/* TOP ACCOUNT HEADER */}
-      <section className="w-full bg-[#FAF8F4] border-b border-[#E2DDD3]">
-        <div className="w-full px-6 sm:px-10 lg:px-16 xl:px-20 py-10 lg:py-12">
+      <section className="w-full border-b border-[#E2DDD3] bg-[#FAF8F4]">
+        <div className="mx-auto w-full max-w-7xl px-6 py-10 sm:px-10 lg:py-12">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="flex items-center gap-5">
               <div className="relative">
@@ -178,32 +187,42 @@ export default function AccountPage({
                   {initials || "K"}
                 </div>
                 <span
-                  title="Active account"
-                  className="absolute -bottom-1 -right-1 h-4.5 w-4.5 rounded-full border-2 border-[#FAF8F4] bg-[#2F6B48]"
+                  title={profile?.is_suspended ? "Account restricted" : "Account active"}
+                  className={`absolute -bottom-1 -right-1 h-4.5 w-4.5 rounded-full border-2 border-[#FAF8F4] ${
+                    profile?.is_suspended ? "bg-[#9A3A28]" : "bg-[#2F6B48]"
+                  }`}
                 />
               </div>
 
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EFEBE2] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8A5945]">
-                    Account settings
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8A5945]">
+                    Your account
                   </span>
-                  {!profile?.is_suspended && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#ECF4EE] border border-[#C4DACB] px-2.5 py-0.5 text-[10px] font-semibold text-[#244C34]">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+                      profile?.is_suspended
+                        ? "border-[#E6B8AE] bg-[#FDF2EF] text-[#9A3A28]"
+                        : "border-[#C4DACB] bg-[#ECF4EE] text-[#244C34]"
+                    }`}
+                  >
+                    {profile?.is_suspended ? (
+                      <FiLock className="h-3 w-3" />
+                    ) : (
                       <FiCheckCircle className="h-3 w-3" />
-                      Active
-                    </span>
-                  )}
+                    )}
+                    {profile?.is_suspended ? "Suspended" : "Active"}
+                  </span>
                 </div>
 
-                <h1 className="mt-2 font-serif text-3xl sm:text-4xl font-medium tracking-tight text-[#1B2A22] truncate">
+                <h1 className="mt-2 font-serif text-3xl font-medium tracking-tight text-[#1B2A22] sm:text-4xl">
                   {displayName}
                 </h1>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#635F56]">
                   <span className="inline-flex items-center gap-1.5">
                     <FiMail className="h-3.5 w-3.5 text-[#B85D3B]" />
-                    {user.email}
+                    <span className="break-all">{user.email}</span>
                   </span>
                   {currentLocality && (
                     <span className="inline-flex items-center gap-1.5">
@@ -220,14 +239,14 @@ export default function AccountPage({
               <button
                 type="button"
                 onClick={onGoToRequests}
-                className="rounded-full border border-[#D8D0C2] bg-white px-5 py-2.5 text-xs font-semibold text-[#1B2A22] hover:bg-[#F2EFE9] transition cursor-pointer"
+                className="cursor-pointer rounded-full border border-[#D8D0C2] bg-white px-5 py-2.5 text-xs font-semibold text-[#1B2A22] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F2EFE9] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
               >
                 View requests
               </button>
               <button
                 type="button"
                 onClick={onOpenAddItem}
-                className="inline-flex items-center gap-2 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] hover:bg-[#B85D3B] transition-colors cursor-pointer"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#B85D3B] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
               >
                 <FiPlus className="h-3.5 w-3.5" />
                 List an item
@@ -238,13 +257,13 @@ export default function AccountPage({
       </section>
 
       {/* MAIN CONTENT */}
-      <section className="w-full px-6 sm:px-10 lg:px-16 xl:px-20 py-8 lg:py-10 space-y-8">
+      <section className="mx-auto w-full max-w-7xl space-y-8 px-6 py-8 sm:px-10 lg:py-10">
         {/* KPI METRIC CARDS */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <button
             type="button"
             onClick={onGoToBrowse}
-            className="group flex items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left hover:border-[#1B2A22]/30 hover:shadow-sm transition cursor-pointer"
+            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#1B2A22]/30 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
           >
             <div className="flex items-center gap-3.5">
               <div className="h-10 w-10 rounded-xl bg-[#F2EFE9] text-[#1B2A22] group-hover:bg-[#1B2A22] group-hover:text-[#FAF8F4] flex items-center justify-center transition-colors">
@@ -268,7 +287,7 @@ export default function AccountPage({
           <button
             type="button"
             onClick={onGoToRequests}
-            className="group flex items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left hover:border-[#B85D3B]/40 hover:shadow-sm transition cursor-pointer"
+            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#B85D3B]/40 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
           >
             <div className="flex items-center gap-3.5">
               <div className="h-10 w-10 rounded-xl bg-[#FDF2EF] text-[#B85D3B] group-hover:bg-[#B85D3B] group-hover:text-white flex items-center justify-center transition-colors">
@@ -292,7 +311,7 @@ export default function AccountPage({
           <button
             type="button"
             onClick={onGoToRequests}
-            className="group flex items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left hover:border-[#244C34]/40 hover:shadow-sm transition cursor-pointer"
+            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#244C34]/40 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
           >
             <div className="flex items-center gap-3.5">
               <div className="h-10 w-10 rounded-xl bg-[#ECF4EE] text-[#244C34] group-hover:bg-[#244C34] group-hover:text-white flex items-center justify-center transition-colors">
@@ -331,7 +350,8 @@ export default function AccountPage({
             )}
             {statusMsg.text && (
               <div
-                role="alert"
+                role={statusMsg.type === "error" ? "alert" : "status"}
+                aria-live={statusMsg.type === "error" ? "assertive" : "polite"}
                 className={`rounded-2xl border px-5 py-3.5 text-sm font-medium ${
                   statusMsg.type === "error"
                     ? "border-[#E6B8AE] bg-[#FDF2EF] text-[#9A3A28]"
@@ -343,13 +363,14 @@ export default function AccountPage({
             )}
 
             {/* Card 1: Public Profile */}
-            <div className="rounded-2xl border border-[#E2DDD3] bg-white overflow-hidden">
+            <div className="overflow-hidden rounded-2xl border border-[#E2DDD3] bg-white shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
               <div className="border-b border-[#F0ECE4] px-6 py-5 sm:px-8">
                 <h2 className="font-serif text-xl font-medium text-[#1B2A22]">
-                  Profile information
+                  Neighbour profile
                 </h2>
                 <p className="mt-0.5 text-xs text-[#6B675E]">
-                  Shown to neighbours when you list or request an item.
+                  The basics neighbours use to recognise and coordinate with
+                  you.
                 </p>
               </div>
 
@@ -413,15 +434,15 @@ export default function AccountPage({
             </div>
 
             {/* Card 2: Private Handoff Details */}
-            <div className="rounded-2xl border border-[#E2DDD3] bg-white overflow-hidden">
+            <div className="overflow-hidden rounded-2xl border border-[#E2DDD3] bg-white shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
               <div className="border-b border-[#F0ECE4] px-6 py-5 sm:px-8 flex items-start justify-between gap-4">
                 <div>
                   <h2 className="font-serif text-xl font-medium text-[#1B2A22]">
-                    Handoff &amp; contact details
+                    Handoff preferences
                   </h2>
                   <p className="mt-0.5 text-xs text-[#6B675E]">
-                    Your living area appears on borrow requests. Phone and
-                    contact details are revealed after approval.
+                      Set the times that work best for collecting and returning
+                      shared items.
                   </p>
                 </div>
                 <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[#F2EFE9] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5B7062]">
@@ -430,8 +451,8 @@ export default function AccountPage({
                 </span>
               </div>
 
-              <div className="p-6 sm:p-8 grid grid-cols-1 sm:grid-cols-3 gap-5">
-                <div className="sm:col-span-3">
+              <div className="grid grid-cols-1 gap-5 p-6 sm:grid-cols-2 sm:p-8">
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
                     Phone number (required)
                   </label>
@@ -452,12 +473,13 @@ export default function AccountPage({
                     id="phone-number-help"
                     className="mt-1.5 text-xs text-[#7D786E]"
                   >
-                    Required to list or borrow. Only shared with the other
-                    neighbour after a request is approved.
+                    Required to list or borrow. When you lend an item, this
+                    number is prefilled in the handoff plan you share with the
+                    borrower.
                   </p>
                 </div>
 
-                <div className="sm:col-span-3">
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
                     Place where you live
                   </label>
@@ -477,44 +499,48 @@ export default function AccountPage({
 
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
-                    Preferred method
-                  </label>
-                  <select
-                    value={contactPreference}
-                    onChange={(e) => setContactPreference(e.target.value)}
-                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-3.5 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
-                  >
-                    {CONTACT_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
-                    Preferred contact details
+                    Preferred pickup time
                   </label>
                   <input
-                    type="text"
-                    value={contactDetails}
-                    onChange={(e) => setContactDetails(e.target.value)}
-                    placeholder="e.g., an email address"
+                    type="time"
+                    value={preferredPickupTime}
+                    onChange={(e) => setPreferredPickupTime(e.target.value)}
+                    aria-label="Preferred pickup time"
+                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-3.5 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                  />
+                  <p className="mt-1.5 text-xs text-[#7D786E]">
+                    Used as the suggested pickup time when you approve a
+                    request.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    Preferred return time
+                  </label>
+                  <input
+                    type="time"
+                    value={preferredReturnTime}
+                    onChange={(e) => setPreferredReturnTime(e.target.value)}
+                    aria-label="Preferred return time"
                     className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
                   />
+                  <p className="mt-1.5 text-xs text-[#7D786E]">
+                    Used as the suggested return time when you approve a
+                    request.
+                  </p>
                 </div>
               </div>
 
               {/* Save Action Bar */}
               <div className="border-t border-[#F0ECE4] bg-[#FAF8F4]/70 px-6 py-4 sm:px-8 flex flex-wrap items-center justify-between gap-4">
                 <p className="text-xs text-[#7D786E]">
-                  Changes sync immediately to your profile.
+                  Save to update the details used across your account.
                 </p>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#1B2A22] px-6 py-2.5 text-xs font-semibold text-[#FAF8F4] hover:bg-[#B85D3B] disabled:opacity-50 transition-colors cursor-pointer"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1B2A22] px-6 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#B85D3B] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FiSave className="h-3.5 w-3.5" />
                   {saving ? "Saving changes..." : "Save changes"}
@@ -524,9 +550,58 @@ export default function AccountPage({
           </form>
 
           {/* RIGHT: SIDEBAR */}
-          <aside className="lg:col-span-4 space-y-6">
+          <aside className="space-y-5 lg:col-span-4">
+            <div className="rounded-2xl border border-[#E2DDD3] bg-white p-6 shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="font-serif text-lg font-medium text-[#1B2A22]">
+                    Profile checklist
+                  </h3>
+                  <p className="mt-1 text-xs leading-5 text-[#6B675E]">
+                    A few details help neighbours feel comfortable arranging a
+                    handoff.
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full bg-[#F2EFE9] px-2.5 py-1 text-xs font-semibold text-[#4E4A42]">
+                  {profileCompletion}%
+                </span>
+              </div>
+              <div
+                className="mt-4 h-1.5 overflow-hidden rounded-full bg-[#F0ECE4]"
+                role="progressbar"
+                aria-label="Profile completeness"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={profileCompletion}
+              >
+                <div
+                  className="h-full rounded-full bg-[#5B7062] transition-all duration-500"
+                  style={{ width: `${profileCompletion}%` }}
+                />
+              </div>
+              <ul className="mt-4 space-y-2.5">
+                {profileChecklist.map((field) => (
+                  <li
+                    key={field.label}
+                    className="flex items-center justify-between gap-3 text-xs"
+                  >
+                    <span className="text-[#5A564E]">{field.label}</span>
+                    <span
+                      className={
+                        field.complete
+                          ? "font-medium text-[#426A50]"
+                          : "text-[#9A9387]"
+                      }
+                    >
+                      {field.complete ? "Added" : "Missing"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
             {/* Security Summary */}
-            <div className="rounded-2xl border border-[#E2DDD3] bg-[#1B2A22] text-[#FAF8F4] p-6 space-y-4">
+            <div className="space-y-4 rounded-2xl border border-[#1B2A22] bg-[#1B2A22] p-6 text-[#FAF8F4]">
               <div className="flex items-center gap-3">
                 <div className="h-9 w-9 rounded-xl bg-white/10 flex items-center justify-center text-[#E8C4B5]">
                   <FiShield className="h-4.5 w-4.5" />
@@ -542,16 +617,17 @@ export default function AccountPage({
               </div>
 
               <p className="text-xs leading-6 text-[#C9C4B8]">
-                Only you can edit these details. Your contact information stays
-                hidden behind Row Level Security until a borrow request is
-                approved.
+                Only you can edit your profile. Your phone number is prefilled
+                into the handoff form when you approve a borrow request. Your
+                preferred pickup and return times are used as editable
+                suggestions in that form.
               </p>
 
               <div className="border-t border-white/12 pt-4 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-[#9BA69E]">Account status</span>
                   <span className="font-semibold text-[#E8C4B5]">
-                    {profile?.is_suspended ? "Suspended" : "Verified"}
+                    {profile?.is_suspended ? "Suspended" : "Active"}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -564,7 +640,7 @@ export default function AccountPage({
             </div>
 
             {/* Quick Links */}
-            <div className="rounded-2xl border border-[#E2DDD3] bg-white overflow-hidden">
+            <div className="overflow-hidden rounded-2xl border border-[#E2DDD3] bg-white shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
               <div className="border-b border-[#F0ECE4] px-6 py-4">
                 <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786E]">
                   Quick actions

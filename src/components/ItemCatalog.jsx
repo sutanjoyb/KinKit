@@ -70,6 +70,7 @@ export default function ItemCatalog({
 }) {
   const { user } = useAuth();
   const [items, setItems] = useState([]);
+  const [borrowRequests, setBorrowRequests] = useState({});
   const [localities, setLocalities] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [selectedLocality, setSelectedLocality] = useState("all");
@@ -79,6 +80,7 @@ export default function ItemCatalog({
   const [errorMsg, setErrorMsg] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  const [requestActionId, setRequestActionId] = useState(null);
 
   const containerRef = useRef(null);
 
@@ -139,13 +141,69 @@ export default function ItemCatalog({
       setItems([]);
     } else {
       setItems(data || []);
+
+      if (user) {
+        const { data: requests, error: requestsError } = await supabase
+          .from("borrow_requests")
+          .select(
+            "id, item_id, status, start_date, end_date, borrower_message",
+          )
+          .eq("borrower_id", user.id)
+          .order("created_at", { ascending: false });
+
+        if (requestsError) {
+          setErrorMsg(requestsError.message);
+          setBorrowRequests(null);
+        } else {
+          const requestsByItem = {};
+          for (const request of requests || []) {
+            if (!requestsByItem[request.item_id]) {
+              requestsByItem[request.item_id] = request;
+            }
+          }
+          setBorrowRequests(requestsByItem);
+        }
+      } else {
+        setBorrowRequests({});
+      }
     }
     setLoading(false);
   }
 
   useEffect(() => {
     loadItems();
-  }, [selectedCategory, selectedLocality, searchTerm, refreshKey]);
+  }, [selectedCategory, selectedLocality, searchTerm, refreshKey, user?.id]);
+
+  async function handleCancelRequest(request) {
+    if (!user || request.status !== "pending") return;
+    setRequestActionId(request.item_id);
+    setErrorMsg("");
+
+    try {
+      const { data, error } = await supabase
+        .from("borrow_requests")
+        .update({ status: "cancelled" })
+        .eq("id", request.id)
+        .eq("borrower_id", user.id)
+        .eq("status", "pending")
+        .select("id")
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) {
+        throw new Error("This request is no longer pending. Please refresh.");
+      }
+
+      setBorrowRequests((current) => ({
+        ...current,
+        [request.item_id]: { ...request, status: "cancelled" },
+      }));
+    } catch (err) {
+      setErrorMsg(err.message || "Could not cancel this request.");
+    } finally {
+      setRequestActionId(null);
+    }
+  }
 
   async function handleDeleteItem(item) {
     if (!user || user.id !== item.owner_id) return;
@@ -235,7 +293,7 @@ export default function ItemCatalog({
         duration: 0.6,
         stagger: 0.06,
         ease: "power2.out",
-        clearProps: "transform",
+        clearProps: "transform,opacity",
       });
     }, containerRef);
 
@@ -436,6 +494,8 @@ export default function ItemCatalog({
                 const isOwner = user?.id === item.owner_id;
                 const isConfirming = confirmDeleteId === item.id;
                 const isDeleting = deletingId === item.id;
+                const borrowRequest = borrowRequests?.[item.id];
+                const isRequestActionPending = requestActionId === item.id;
 
                 return (
                   <article
@@ -513,15 +573,70 @@ export default function ItemCatalog({
                           )}
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            user ? onRequestBorrow?.(item) : onRequestAuth?.()
-                          }
-                          className="mt-4 w-full rounded-full bg-[#1B2A22] hover:bg-[#B85D3B] text-[#FAF8F4] py-2.5 text-xs font-semibold tracking-wide transition-colors duration-300 cursor-pointer"
-                        >
-                          {user ? "Request to borrow" : "Sign in to borrow"}
-                        </button>
+                        <div className="mt-4 flex gap-2">
+                          {borrowRequests === null ? (
+                            <span
+                              role="status"
+                              className="w-full rounded-full bg-[#F2EFE9] px-3 py-2.5 text-center text-xs text-[#6B675E]"
+                            >
+                              Request status unavailable
+                            </span>
+                          ) : borrowRequest?.status === "pending" ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isRequestActionPending}
+                                onClick={() => handleCancelRequest(borrowRequest)}
+                                className="flex-1 rounded-full border border-[#E6B8AE] bg-[#FDF2EF] px-3 py-2.5 text-xs font-semibold text-[#9A3A28] hover:bg-[#F9E3DD] disabled:opacity-50 transition cursor-pointer"
+                              >
+                                {isRequestActionPending
+                                  ? "Cancelling..."
+                                  : "Cancel request"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isRequestActionPending}
+                                onClick={() =>
+                                  onRequestBorrow?.(item, borrowRequest)
+                                }
+                                className="flex-1 rounded-full bg-[#1B2A22] px-3 py-2.5 text-xs font-semibold text-[#FAF8F4] hover:bg-[#B85D3B] disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                Request again
+                              </button>
+                            </>
+                          ) : borrowRequest?.status === "approved" ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                user
+                                  ? onRequestBorrow?.(item)
+                                  : onRequestAuth?.()
+                              }
+                              className="w-full rounded-full bg-[#1B2A22] hover:bg-[#B85D3B] text-[#FAF8F4] py-2.5 text-xs font-semibold tracking-wide transition-colors duration-300 cursor-pointer"
+                            >
+                              {user ? "Request to borrow" : "Sign in to borrow"}
+                            </button>
+                          ) : borrowRequest &&
+                            ["active", "returned_by_borrower"].includes(
+                              borrowRequest.status,
+                            ) ? (
+                            <span className="w-full rounded-full bg-[#ECF4EE] px-3 py-2.5 text-center text-xs font-semibold text-[#244C34]">
+                              Request {borrowRequest.status.replaceAll("_", " ")}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                user
+                                  ? onRequestBorrow?.(item)
+                                  : onRequestAuth?.()
+                              }
+                              className="w-full rounded-full bg-[#1B2A22] hover:bg-[#B85D3B] text-[#FAF8F4] py-2.5 text-xs font-semibold tracking-wide transition-colors duration-300 cursor-pointer"
+                            >
+                              {user ? "Request to borrow" : "Sign in to borrow"}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </article>

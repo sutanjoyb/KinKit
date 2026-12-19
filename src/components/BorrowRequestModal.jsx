@@ -6,6 +6,7 @@ import { isValidPhoneNumber } from "../lib/phoneNumber";
 
 export default function BorrowRequestModal({
   item,
+  existingRequest,
   isOpen,
   onClose,
   onRequested,
@@ -24,11 +25,11 @@ export default function BorrowRequestModal({
   useEffect(() => {
     if (!isOpen) return;
     const today = new Date().toISOString().split("T")[0];
-    setStartDate(today);
-    setEndDate(today);
-    setMessage("");
+    setStartDate(existingRequest?.start_date || today);
+    setEndDate(existingRequest?.end_date || today);
+    setMessage(existingRequest?.borrower_message || "");
     setErrorMsg("");
-  }, [isOpen, item?.id]);
+  }, [isOpen, item?.id, existingRequest?.id]);
 
   useEffect(() => {
     if (!isOpen || !item?.owner_id) return;
@@ -82,23 +83,45 @@ export default function BorrowRequestModal({
     setErrorMsg("");
 
     try {
-      const { error } = await supabase.from("borrow_requests").insert({
-        item_id: item.id,
-        borrower_id: user.id,
+      const requestValues = {
         start_date: startDate,
         end_date: endDate,
         due_date: endDate,
-        status: "pending",
         deposit_agreed: Number(item.deposit_amount) || 0,
         borrower_message: message.trim() || null,
-      });
+      };
 
-      if (error) throw error;
+      if (existingRequest?.status === "pending") {
+        const { data, error } = await supabase
+          .from("borrow_requests")
+          .update(requestValues)
+          .eq("id", existingRequest.id)
+          .eq("borrower_id", user.id)
+          .eq("status", "pending")
+          .select("id")
+          .maybeSingle();
+
+        if (error) throw error;
+        if (!data) {
+          throw new Error(
+            "This request is no longer pending. Please refresh and try again.",
+          );
+        }
+      } else {
+        const { error } = await supabase.from("borrow_requests").insert({
+          ...requestValues,
+          item_id: item.id,
+          borrower_id: user.id,
+          status: "pending",
+        });
+
+        if (error) throw error;
+      }
 
       onRequested?.();
       onClose?.();
     } catch (err) {
-      setErrorMsg(err.message || "Could not send borrow request.");
+      setErrorMsg(err.message || "Could not save your borrow request.");
     } finally {
       setSubmitting(false);
     }
@@ -124,7 +147,9 @@ export default function BorrowRequestModal({
         </button>
 
         <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#B85D3B]">
-          Send a request
+          {existingRequest?.status === "pending"
+            ? "Update your request"
+            : "Send a request"}
         </p>
         <h2 className="mt-1 font-serif text-2xl font-medium text-[#1B2A22]">
           {item.title}
@@ -238,7 +263,13 @@ export default function BorrowRequestModal({
               disabled={submitting}
               className="rounded-xl bg-[#1B2A22] px-6 py-2.5 text-sm font-semibold text-[#FAF8F4] hover:bg-[#2A3F33] disabled:opacity-50 transition cursor-pointer"
             >
-              {submitting ? "Sending..." : "Send request"}
+              {submitting
+                ? existingRequest?.status === "pending"
+                  ? "Updating..."
+                  : "Sending..."
+                : existingRequest?.status === "pending"
+                  ? "Update request"
+                  : "Send request"}
             </button>
           </div>
         </form>
