@@ -3,9 +3,6 @@
 KinKit is a privacy-first neighbourhood sharing platform where people can lend
 and borrow useful items nearby.
 
-- **Live demo:** [kin-kit.vercel.app](https://kin-kit.vercel.app)
-- **Repository:** [github.com/sutanjoyb/KinKit](https://github.com/sutanjoyb/KinKit)
-
 ## Features
 
 - Browse, search, filter, and sort neighbourhood item listings.
