@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toFriendlyError } from "../lib/friendlyError";
 import gsap from "gsap";
 import {
   FiArrowUpRight,
@@ -137,7 +138,9 @@ export default function ItemCatalog({
     const { data, error } = await query;
     if (error) {
       console.error("ItemCatalog query error:", error);
-      setErrorMsg(error.message);
+      setErrorMsg(
+        toFriendlyError(error, "Could not load the catalog right now."),
+      );
       setItems([]);
     } else {
       setItems(data || []);
@@ -145,9 +148,7 @@ export default function ItemCatalog({
       if (user) {
         const { data: requests, error: requestsError } = await supabase
           .from("borrow_requests")
-          .select(
-            "id, item_id, status, start_date, end_date, borrower_message",
-          )
+          .select("id, item_id, status, start_date, end_date, borrower_message")
           .eq("borrower_id", user.id)
           .order("created_at", { ascending: false });
 
@@ -343,7 +344,6 @@ export default function ItemCatalog({
               </div>
             </div>
 
-            {/* Catalog Hero Editorial Pair + Circular Medallion */}
             <div className="relative hidden lg:col-span-5 lg:block">
               <div className="relative pb-6 pl-8">
                 <div className="aspect-[4/4.2] overflow-hidden rounded-[2rem] border-[7px] border-white/70 shadow-2xl">
@@ -354,7 +354,6 @@ export default function ItemCatalog({
                   />
                 </div>
 
-                {/* Top-left horizontal index strip */}
                 <div className="browse-drift group absolute -left-4 top-8 z-10 flex w-44 xl:w-48 items-center gap-3 rounded-2xl border border-[#E2DDD3] bg-[#FAF8F4]/95 p-2 shadow-xl backdrop-blur-xs">
                   <div className="aspect-[4/3] w-16 shrink-0 overflow-hidden rounded-xl bg-[#EAE5DC]">
                     <img
@@ -373,7 +372,6 @@ export default function ItemCatalog({
                   </div>
                 </div>
 
-                {/* Bottom-right circular medallion */}
                 <div className="browse-drift group absolute -bottom-3 -right-3 z-10 flex items-center gap-2.5 rounded-full border border-[#E2DDD3] bg-[#1B2A22] p-1.5 pr-4 text-[#FAF8F4] shadow-2xl">
                   <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border-2 border-[#FAF8F4]/80">
                     <img
@@ -586,7 +584,9 @@ export default function ItemCatalog({
                               <button
                                 type="button"
                                 disabled={isRequestActionPending}
-                                onClick={() => handleCancelRequest(borrowRequest)}
+                                onClick={() =>
+                                  handleCancelRequest(borrowRequest)
+                                }
                                 className="flex-1 rounded-full border border-[#E6B8AE] bg-[#FDF2EF] px-3 py-2.5 text-xs font-semibold text-[#9A3A28] hover:bg-[#F9E3DD] disabled:opacity-50 transition cursor-pointer"
                               >
                                 {isRequestActionPending
@@ -621,7 +621,8 @@ export default function ItemCatalog({
                               borrowRequest.status,
                             ) ? (
                             <span className="w-full rounded-full bg-[#ECF4EE] px-3 py-2.5 text-center text-xs font-semibold text-[#244C34]">
-                              Request {borrowRequest.status.replaceAll("_", " ")}
+                              Request{" "}
+                              {borrowRequest.status.replaceAll("_", " ")}
                             </span>
                           ) : (
                             <button

@@ -73,11 +73,9 @@ export default function AuthForm({ onSuccess }) {
 
     setIsAnimating(true);
 
-    // Direction determines the slide animation.
     const direction =
       nextMode === MODES.SIGN_UP || nextMode === MODES.FORGOT ? 1 : -1;
 
-    // Exit current content.
     gsap.to(currentContent, {
       x: direction > 0 ? -32 : 32,
       opacity: 0,
@@ -92,15 +90,13 @@ export default function AuthForm({ onSuccess }) {
         setConfirmPassword("");
         setShowPassword(false);
 
-        // Wait until React renders the new form.
         requestAnimationFrame(() => {
           if (!formContentRef.current) {
             setIsAnimating(false);
             return;
           }
 
-          // Enter new content.
-          gsap.fromTo(
+            gsap.fromTo(
             formContentRef.current,
             {
               x: direction > 0 ? 32 : -32,
@@ -206,7 +202,6 @@ export default function AuthForm({ onSuccess }) {
 
   return (
     <div className="w-full overflow-hidden rounded-3xl bg-[#FAF8F4] border border-[#E2DDD3] shadow-2xl grid grid-cols-1 md:grid-cols-12 animate-modal-in">
-      {/* LEFT IMAGE PANEL */}
       <div className="relative hidden md:flex md:col-span-5 flex-col justify-between p-9 text-white overflow-hidden">
         <img
           src={AUTH_PHOTO}
@@ -241,10 +236,8 @@ export default function AuthForm({ onSuccess }) {
         </div>
       </div>
 
-      {/* RIGHT FORM PANEL */}
       <div className="md:col-span-7 flex flex-col justify-center px-7 py-10 sm:px-12 lg:px-14">
-        {/* MOBILE LOGO */}
-        <div className="mb-8 flex items-center gap-2.5 md:hidden">
+          <div className="mb-8 flex items-center gap-2.5 md:hidden">
           <KinKitLogo className="h-8 w-8" />
 
           <span className="font-serif text-lg font-medium text-[#1B2A22]">
@@ -252,7 +245,6 @@ export default function AuthForm({ onSuccess }) {
           </span>
         </div>
 
-        {/* TABS - STAY STATIONARY */}
         {mode !== MODES.FORGOT && (
           <div className="mb-8 flex gap-6 border-b border-[#E2DDD3]">
             <button
@@ -293,9 +285,7 @@ export default function AuthForm({ onSuccess }) {
           </div>
         )}
 
-        {/* ANIMATED FORM CONTENT */}
         <div ref={formContentRef}>
-          {/* HEADING */}
           <div className="mb-7">
             <h3 className="font-serif text-3xl font-medium tracking-tight text-[#1B2A22]">
               {mode === MODES.SIGN_IN && "Good to see you again."}
@@ -315,7 +305,6 @@ export default function AuthForm({ onSuccess }) {
             </p>
           </div>
 
-          {/* ERROR MESSAGE */}
           {errorMsg && (
             <div
               role="alert"
@@ -325,7 +314,6 @@ export default function AuthForm({ onSuccess }) {
             </div>
           )}
 
-          {/* SUCCESS MESSAGE */}
           {message && (
             <div
               role="status"
@@ -335,9 +323,7 @@ export default function AuthForm({ onSuccess }) {
             </div>
           )}
 
-          {/* AUTH FORM */}
           <form onSubmit={handleSubmit} className="space-y-4">
-            {/* FULL NAME */}
             {mode === MODES.SIGN_UP && (
               <div>
                 <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#5A564E]">
@@ -356,7 +342,6 @@ export default function AuthForm({ onSuccess }) {
               </div>
             )}
 
-            {/* EMAIL */}
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#5A564E]">
                 Email
@@ -373,7 +358,6 @@ export default function AuthForm({ onSuccess }) {
               />
             </div>
 
-            {/* PASSWORD */}
             {mode !== MODES.FORGOT && (
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
@@ -424,7 +408,6 @@ export default function AuthForm({ onSuccess }) {
                   </button>
                 </div>
 
-                {/* PASSWORD STRENGTH */}
                 {mode === MODES.SIGN_UP && password && (
                   <div className="mt-2.5">
                     <div className="flex gap-1.5">
@@ -451,7 +434,6 @@ export default function AuthForm({ onSuccess }) {
               </div>
             )}
 
-            {/* CONFIRM PASSWORD */}
             {mode === MODES.SIGN_UP && (
               <div>
                 <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#5A564E]">
@@ -470,7 +452,6 @@ export default function AuthForm({ onSuccess }) {
               </div>
             )}
 
-            {/* SUBMIT BUTTON */}
             <button
               type="submit"
               disabled={submitting || isAnimating}
@@ -486,7 +467,6 @@ export default function AuthForm({ onSuccess }) {
             </button>
           </form>
 
-          {/* FORGOT PASSWORD BACK BUTTON */}
           {mode === MODES.FORGOT && (
             <button
               type="button"
@@ -499,7 +479,6 @@ export default function AuthForm({ onSuccess }) {
             </button>
           )}
 
-          {/* BOTTOM NAVIGATION */}
           {mode !== MODES.FORGOT && (
             <p className="mt-7 text-center text-sm text-[#6B675E]">
               {mode === MODES.SIGN_IN

@@ -2,7 +2,15 @@ import { useEffect, useState } from "react";
 import { FiUploadCloud, FiX } from "react-icons/fi";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { isValidPhoneNumber } from "../lib/phoneNumber";
+import { resolveOrCreateLocality } from "../lib/locality";
+import {
+  MAX_BORROW_DAYS,
+  MAX_DEPOSIT,
+  validateItemForm,
+} from "../lib/validators";
+import { toFriendlyError } from "../lib/friendlyError";
 
 const CATEGORIES = [
   { value: "tools", label: "Tools" },
@@ -27,19 +35,21 @@ export default function AddItemModal({
   onGoToAccount,
 }) {
   const { user, profile } = useAuth();
+  const { showToast } = useToast();
+
   const [localities, setLocalities] = useState([]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("tools");
   const [condition, setCondition] = useState("good");
-  const [localityId, setLocalityId] = useState(profile?.locality_id || "");
+  const [localityName, setLocalityName] = useState("");
+  const [localityCity, setLocalityCity] = useState("");
   const [depositAmount, setDepositAmount] = useState("0");
   const [maxBorrowDays, setMaxBorrowDays] = useState("7");
   const [borrowingConditions, setBorrowingConditions] = useState("");
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -48,9 +58,13 @@ export default function AddItemModal({
       .select("id, name, city")
       .order("name")
       .then(({ data }) => {
-        if (data?.length) {
+        if (data) {
           setLocalities(data);
-          setLocalityId((prev) => prev || profile?.locality_id || data[0].id);
+          const match = data.find((l) => l.id === profile?.locality_id);
+          if (match) {
+            setLocalityName((prev) => prev || match.name);
+            setLocalityCity((prev) => prev || match.city);
+          }
         }
       });
   }, [isOpen, profile?.locality_id]);
@@ -76,7 +90,6 @@ export default function AddItemModal({
     setMaxBorrowDays("7");
     setBorrowingConditions("");
     setPhotoFile(null);
-    setErrorMsg("");
   }
 
   async function handleSubmit(e) {
@@ -84,21 +97,44 @@ export default function AddItemModal({
     if (!user) return;
 
     if (!isValidPhoneNumber(profile?.phone_number)) {
-      setErrorMsg(
-        "Add a valid phone number to your profile before listing an item.",
+      showToast(
+        "Add a valid phone number in Account before listing an item.",
+        "error",
       );
+      onGoToAccount?.();
+      return;
+    }
+
+    if (!localityName.trim() || !localityCity.trim()) {
+      showToast("Please enter both a locality and a city.", "error");
+      return;
+    }
+
+    const validationError = validateItemForm({
+      title,
+      description,
+      localityId: "pending",
+      depositAmount,
+      maxBorrowDays,
+    });
+    if (validationError) {
+      showToast(validationError, "error");
       return;
     }
 
     setSubmitting(true);
-    setErrorMsg("");
 
     try {
+      const resolvedLocalityId = await resolveOrCreateLocality(
+        localityName,
+        localityCity,
+      );
+
       const { data: newItem, error: itemError } = await supabase
         .from("items")
         .insert({
           owner_id: user.id,
-          locality_id: localityId,
+          locality_id: resolvedLocalityId,
           title: title.trim(),
           description: description.trim(),
           category,
@@ -139,10 +175,18 @@ export default function AddItemModal({
       }
 
       resetForm();
+      showToast("Your item is now live in the catalog.", "success");
       onCreated?.();
       onClose?.();
     } catch (err) {
-      setErrorMsg(err.message || "Could not list item. Please try again.");
+      console.error("AddItemModal submit error:", err);
+      showToast(
+        toFriendlyError(
+          err,
+          "Could not publish your listing. Please try again.",
+        ),
+        "error",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -176,21 +220,6 @@ export default function AddItemModal({
         <p className="mt-1 text-sm text-[#6B675E]">
           A quick photo and honest description go a long way.
         </p>
-
-        {errorMsg && (
-          <div className="mt-5 rounded-xl border border-[#E6B8AE] bg-[#FDF2EF] px-4 py-3 text-sm text-[#9A3A28]">
-            {errorMsg}
-            {!isValidPhoneNumber(profile?.phone_number) && (
-              <button
-                type="button"
-                onClick={onGoToAccount}
-                className="ml-2 font-semibold underline underline-offset-2 cursor-pointer"
-              >
-                Add it in your profile
-              </button>
-            )}
-          </div>
-        )}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-5">
           <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#D3CCC0] bg-[#F2EFE9]/70 hover:bg-[#ECE8DF] p-5 cursor-pointer transition">
@@ -284,46 +313,69 @@ export default function AddItemModal({
               <label className="block text-xs font-semibold uppercase tracking-wider text-[#5A564E] mb-1.5">
                 Locality
               </label>
-              <select
+              <input
+                type="text"
                 required
-                value={localityId}
-                onChange={(e) => setLocalityId(e.target.value)}
+                list="item-locality-suggestions"
+                value={localityName}
+                onChange={(e) => setLocalityName(e.target.value)}
+                placeholder="e.g., Beltola, Ulubari"
                 className="w-full rounded-xl border border-[#DBD5CA] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#1B2A22]"
-              >
-                {localities.map((loc) => (
-                  <option key={loc.id} value={loc.id}>
-                    {loc.name}, {loc.city}
-                  </option>
+              />
+              <datalist id="item-locality-suggestions">
+                {[...new Set(localities.map((l) => l.name))].map((n) => (
+                  <option key={n} value={n} />
                 ))}
-              </select>
+              </datalist>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5A564E] mb-1.5">
-                  Deposit (₹)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="50"
-                  value={depositAmount}
-                  onChange={(e) => setDepositAmount(e.target.value)}
-                  className="w-full rounded-xl border border-[#DBD5CA] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1B2A22]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5A564E] mb-1.5">
-                  Max days
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={maxBorrowDays}
-                  onChange={(e) => setMaxBorrowDays(e.target.value)}
-                  className="w-full rounded-xl border border-[#DBD5CA] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1B2A22]"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5A564E] mb-1.5">
+                City
+              </label>
+              <input
+                type="text"
+                required
+                list="item-city-suggestions"
+                value={localityCity}
+                onChange={(e) => setLocalityCity(e.target.value)}
+                placeholder="e.g., Guwahati"
+                className="w-full rounded-xl border border-[#DBD5CA] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#1B2A22]"
+              />
+              <datalist id="item-city-suggestions">
+                {[...new Set(localities.map((l) => l.city))].map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5A564E] mb-1.5">
+                Deposit (₹)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max={MAX_DEPOSIT}
+                step="50"
+                value={depositAmount}
+                onChange={(e) => setDepositAmount(e.target.value)}
+                className="w-full rounded-xl border border-[#DBD5CA] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1B2A22]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5A564E] mb-1.5">
+                Max days
+              </label>
+              <input
+                type="number"
+                min="1"
+                max={MAX_BORROW_DAYS}
+                value={maxBorrowDays}
+                onChange={(e) => setMaxBorrowDays(e.target.value)}
+                className="w-full rounded-xl border border-[#DBD5CA] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#1B2A22]"
+              />
             </div>
 
             <div className="sm:col-span-2">
@@ -364,7 +416,9 @@ export default function AddItemModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || !localityId}
+              disabled={
+                submitting || !localityName.trim() || !localityCity.trim()
+              }
               className="rounded-xl bg-[#1B2A22] px-6 py-2.5 text-sm font-semibold text-[#FAF8F4] hover:bg-[#2A3F33] disabled:opacity-50 transition cursor-pointer"
             >
               {submitting ? "Publishing..." : "Publish listing"}

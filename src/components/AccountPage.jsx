@@ -16,7 +16,11 @@ import {
 } from "react-icons/fi";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { isValidPhoneNumber } from "../lib/phoneNumber";
+import { resolveOrCreateLocality } from "../lib/locality";
+import { validateProfileForm } from "../lib/validators";
+import { toFriendlyError } from "../lib/friendlyError";
 
 export default function AccountPage({
   onOpenAddItem,
@@ -24,10 +28,12 @@ export default function AccountPage({
   onGoToRequests,
 }) {
   const { user, profile, signOut, refreshProfile } = useAuth();
+  const { showToast } = useToast();
 
   const [localities, setLocalities] = useState([]);
   const [fullName, setFullName] = useState("");
-  const [localityId, setLocalityId] = useState("");
+  const [localityName, setLocalityName] = useState("");
+  const [localityCity, setLocalityCity] = useState("");
   const [bio, setBio] = useState("");
   const [homePlace, setHomePlace] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -41,7 +47,6 @@ export default function AccountPage({
   });
 
   const [saving, setSaving] = useState(false);
-  const [statusMsg, setStatusMsg] = useState({ type: "", text: "" });
 
   useEffect(() => {
     supabase
@@ -56,13 +61,21 @@ export default function AccountPage({
   useEffect(() => {
     if (!profile) return;
     setFullName(profile.full_name || "");
-    setLocalityId(profile.locality_id || "");
     setBio(profile.bio || "");
     setHomePlace(profile.home_place || "");
     setPhoneNumber(profile.phone_number || "");
     setPreferredPickupTime(profile.preferred_pickup_time?.slice(0, 5) || "");
     setPreferredReturnTime(profile.preferred_return_time?.slice(0, 5) || "");
   }, [profile]);
+
+  useEffect(() => {
+    if (!profile?.locality_id || !localities.length) return;
+    const match = localities.find((l) => l.id === profile.locality_id);
+    if (match) {
+      setLocalityName(match.name || "");
+      setLocalityCity(match.city || "");
+    }
+  }, [profile?.locality_id, localities]);
 
   useEffect(() => {
     if (!user) return;
@@ -101,43 +114,60 @@ export default function AccountPage({
     e.preventDefault();
     if (!user) return;
 
-    setStatusMsg({ type: "", text: "" });
+    const validationError = validateProfileForm({ fullName, phoneNumber });
+    if (validationError) {
+      showToast(validationError, "error");
+      return;
+    }
 
-    if (!isValidPhoneNumber(phoneNumber)) {
-      setStatusMsg({
-        type: "error",
-        text: "Enter a valid phone number before saving your profile.",
-      });
+    const hasLocalityInput = localityName.trim() || localityCity.trim();
+    if (hasLocalityInput && (!localityName.trim() || !localityCity.trim())) {
+      showToast("Please enter both a locality and a city.", "error");
       return;
     }
 
     setSaving(true);
-    const { error } = await supabase
-      .from("profiles")
-      .update({
-        full_name: fullName.trim() || null,
-        locality_id: localityId || null,
-        bio: bio.trim() || null,
-        home_place: homePlace.trim() || null,
-        phone_number: phoneNumber.trim(),
-        preferred_pickup_time: preferredPickupTime || null,
-        preferred_return_time: preferredReturnTime || null,
-      })
-      .eq("id", user.id);
+    try {
+      let resolvedLocalityId = null;
+      if (hasLocalityInput) {
+        resolvedLocalityId = await resolveOrCreateLocality(
+          localityName,
+          localityCity,
+        );
+      }
 
-    if (error) {
-      setStatusMsg({
-        type: "error",
-        text: `Could not save profile: ${error.message}`,
-      });
-    } else {
+      const { error } = await supabase
+        .from("profiles")
+        .update({
+          full_name: fullName.trim() || null,
+          locality_id: resolvedLocalityId,
+          bio: bio.trim() || null,
+          home_place: homePlace.trim() || null,
+          phone_number: phoneNumber.trim(),
+          preferred_pickup_time: preferredPickupTime || null,
+          preferred_return_time: preferredReturnTime || null,
+        })
+        .eq("id", user.id);
+
+      if (error) throw error;
+
       await refreshProfile();
-      setStatusMsg({
-        type: "success",
-        text: "Your profile and handoff details are saved.",
-      });
+      const { data: updatedLocalities } = await supabase
+        .from("localities")
+        .select("id, name, city")
+        .order("name");
+      if (updatedLocalities) setLocalities(updatedLocalities);
+
+      showToast("Your profile and handoff preferences are saved.", "success");
+    } catch (err) {
+      console.error("Profile save error:", err);
+      showToast(
+        toFriendlyError(err, "Could not save your profile. Please try again."),
+        "error",
+      );
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   }
 
   if (!user) return null;
@@ -151,10 +181,17 @@ export default function AccountPage({
     .join("")
     .toUpperCase();
 
-  const currentLocality = localities.find((l) => l.id === localityId);
+  const currentLocalityLabel =
+    localityName.trim() && localityCity.trim()
+      ? `${localityName.trim()}, ${localityCity.trim()}`
+      : "";
+
   const profileChecklist = [
     { label: "Full name", complete: Boolean(fullName.trim()) },
-    { label: "Home locality", complete: Boolean(localityId) },
+    {
+      label: "Home locality & city",
+      complete: Boolean(localityName.trim() && localityCity.trim()),
+    },
     {
       label: "Valid phone number",
       complete: isValidPhoneNumber(phoneNumber),
@@ -162,6 +199,7 @@ export default function AccountPage({
     { label: "Neighbourhood / residence", complete: Boolean(homePlace.trim()) },
     { label: "Short introduction", complete: Boolean(bio.trim()) },
   ];
+
   const completedProfileFields = profileChecklist.filter(
     (field) => field.complete,
   ).length;
@@ -177,7 +215,6 @@ export default function AccountPage({
 
   return (
     <div className="w-full min-h-screen bg-[#F6F3ED] animate-page-enter">
-      {/* TOP ACCOUNT HEADER */}
       <section className="w-full border-b border-[#E2DDD3] bg-[#FAF8F4]">
         <div className="mx-auto w-full max-w-7xl px-6 py-10 sm:px-10 lg:py-12">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -187,7 +224,11 @@ export default function AccountPage({
                   {initials || "K"}
                 </div>
                 <span
-                  title={profile?.is_suspended ? "Account restricted" : "Account active"}
+                  title={
+                    profile?.is_suspended
+                      ? "Account restricted"
+                      : "Account active"
+                  }
                   className={`absolute -bottom-1 -right-1 h-4.5 w-4.5 rounded-full border-2 border-[#FAF8F4] ${
                     profile?.is_suspended ? "bg-[#9A3A28]" : "bg-[#2F6B48]"
                   }`}
@@ -224,10 +265,10 @@ export default function AccountPage({
                     <FiMail className="h-3.5 w-3.5 text-[#B85D3B]" />
                     <span className="break-all">{user.email}</span>
                   </span>
-                  {currentLocality && (
+                  {currentLocalityLabel && (
                     <span className="inline-flex items-center gap-1.5">
                       <FiMapPin className="h-3.5 w-3.5 text-[#5B7062]" />
-                      {currentLocality.name}, {currentLocality.city}
+                      {currentLocalityLabel}
                     </span>
                   )}
                   <span className="text-[#8A857B]">Joined {memberSince}</span>
@@ -239,14 +280,14 @@ export default function AccountPage({
               <button
                 type="button"
                 onClick={onGoToRequests}
-                className="cursor-pointer rounded-full border border-[#D8D0C2] bg-white px-5 py-2.5 text-xs font-semibold text-[#1B2A22] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F2EFE9] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
+                className="cursor-pointer rounded-full border border-[#D8D0C2] bg-white px-5 py-2.5 text-xs font-semibold text-[#1B2A22] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F2EFE9] hover:shadow-sm"
               >
                 View requests
               </button>
               <button
                 type="button"
                 onClick={onOpenAddItem}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#B85D3B] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#B85D3B] hover:shadow-sm"
               >
                 <FiPlus className="h-3.5 w-3.5" />
                 List an item
@@ -256,14 +297,12 @@ export default function AccountPage({
         </div>
       </section>
 
-      {/* MAIN CONTENT */}
       <section className="mx-auto w-full max-w-7xl space-y-8 px-6 py-8 sm:px-10 lg:py-10">
-        {/* KPI METRIC CARDS */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <button
             type="button"
             onClick={onGoToBrowse}
-            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#1B2A22]/30 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
+            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#1B2A22]/30 hover:shadow-md"
           >
             <div className="flex items-center gap-3.5">
               <div className="h-10 w-10 rounded-xl bg-[#F2EFE9] text-[#1B2A22] group-hover:bg-[#1B2A22] group-hover:text-[#FAF8F4] flex items-center justify-center transition-colors">
@@ -287,7 +326,7 @@ export default function AccountPage({
           <button
             type="button"
             onClick={onGoToRequests}
-            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#B85D3B]/40 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
+            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#B85D3B]/40 hover:shadow-md"
           >
             <div className="flex items-center gap-3.5">
               <div className="h-10 w-10 rounded-xl bg-[#FDF2EF] text-[#B85D3B] group-hover:bg-[#B85D3B] group-hover:text-white flex items-center justify-center transition-colors">
@@ -311,7 +350,7 @@ export default function AccountPage({
           <button
             type="button"
             onClick={onGoToRequests}
-            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#244C34]/40 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
+            className="group flex cursor-pointer items-center justify-between rounded-2xl border border-[#E2DDD3] bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#244C34]/40 hover:shadow-md"
           >
             <div className="flex items-center gap-3.5">
               <div className="h-10 w-10 rounded-xl bg-[#ECF4EE] text-[#244C34] group-hover:bg-[#244C34] group-hover:text-white flex items-center justify-center transition-colors">
@@ -335,34 +374,8 @@ export default function AccountPage({
           </button>
         </div>
 
-        {/* SETTINGS GRID */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
-          {/* LEFT: PROFILE & HANDOFF FORM */}
           <form onSubmit={handleSave} className="lg:col-span-8 space-y-6">
-            {!isValidPhoneNumber(profile?.phone_number) && (
-              <div
-                role="alert"
-                className="rounded-2xl border border-[#E6B8AE] bg-[#FDF2EF] px-5 py-3.5 text-sm font-medium text-[#9A3A28]"
-              >
-                Add a valid phone number to your profile before listing an item
-                or requesting to borrow one.
-              </div>
-            )}
-            {statusMsg.text && (
-              <div
-                role={statusMsg.type === "error" ? "alert" : "status"}
-                aria-live={statusMsg.type === "error" ? "assertive" : "polite"}
-                className={`rounded-2xl border px-5 py-3.5 text-sm font-medium ${
-                  statusMsg.type === "error"
-                    ? "border-[#E6B8AE] bg-[#FDF2EF] text-[#9A3A28]"
-                    : "border-[#C4DACB] bg-[#ECF4EE] text-[#244C34]"
-                }`}
-              >
-                {statusMsg.text}
-              </div>
-            )}
-
-            {/* Card 1: Public Profile */}
             <div className="overflow-hidden rounded-2xl border border-[#E2DDD3] bg-white shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
               <div className="border-b border-[#F0ECE4] px-6 py-5 sm:px-8">
                 <h2 className="font-serif text-xl font-medium text-[#1B2A22]">
@@ -375,7 +388,7 @@ export default function AccountPage({
               </div>
 
               <div className="p-6 sm:p-8 grid grid-cols-1 sm:grid-cols-2 gap-5">
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
                     Full name
                   </label>
@@ -398,19 +411,39 @@ export default function AccountPage({
                   </label>
                   <div className="relative">
                     <FiMapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#8A857B] pointer-events-none" />
-                    <select
-                      value={localityId}
-                      onChange={(e) => setLocalityId(e.target.value)}
+                    <input
+                      type="text"
+                      list="account-locality-suggestions"
+                      value={localityName}
+                      onChange={(e) => setLocalityName(e.target.value)}
+                      placeholder="e.g., Beltola, Ulubari, Indiranagar"
                       className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] pl-10 pr-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
-                    >
-                      <option value="">Select your locality</option>
-                      {localities.map((loc) => (
-                        <option key={loc.id} value={loc.id}>
-                          {loc.name}, {loc.city}
-                        </option>
+                    />
+                    <datalist id="account-locality-suggestions">
+                      {[...new Set(localities.map((l) => l.name))].map((n) => (
+                        <option key={n} value={n} />
                       ))}
-                    </select>
+                    </datalist>
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5A564E] mb-1.5">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    list="account-city-suggestions"
+                    value={localityCity}
+                    onChange={(e) => setLocalityCity(e.target.value)}
+                    placeholder="e.g., Guwahati"
+                    className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
+                  />
+                  <datalist id="account-city-suggestions">
+                    {[...new Set(localities.map((l) => l.city))].map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
                 </div>
 
                 <div className="sm:col-span-2">
@@ -433,7 +466,6 @@ export default function AccountPage({
               </div>
             </div>
 
-            {/* Card 2: Private Handoff Details */}
             <div className="overflow-hidden rounded-2xl border border-[#E2DDD3] bg-white shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
               <div className="border-b border-[#F0ECE4] px-6 py-5 sm:px-8 flex items-start justify-between gap-4">
                 <div>
@@ -441,8 +473,8 @@ export default function AccountPage({
                     Handoff preferences
                   </h2>
                   <p className="mt-0.5 text-xs text-[#6B675E]">
-                      Set the times that work best for collecting and returning
-                      shared items.
+                    Set the times that work best for collecting and returning
+                    shared items.
                   </p>
                 </div>
                 <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[#F2EFE9] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5B7062]">
@@ -462,20 +494,14 @@ export default function AccountPage({
                     required
                     minLength={7}
                     maxLength={20}
-                    pattern="[+]?[0-9\s().-]{7,20}"
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(e.target.value)}
                     placeholder="e.g., +91 98765 43210"
-                    aria-describedby="phone-number-help"
                     className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
                   />
-                  <p
-                    id="phone-number-help"
-                    className="mt-1.5 text-xs text-[#7D786E]"
-                  >
-                    Required to list or borrow. When you lend an item, this
-                    number is prefilled in the handoff plan you share with the
-                    borrower.
+                  <p className="mt-1.5 text-xs text-[#7D786E]">
+                    Required to list or borrow. Prefilled in the handoff plan
+                    when you approve a request.
                   </p>
                 </div>
 
@@ -491,9 +517,7 @@ export default function AccountPage({
                     className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
                   />
                   <p className="mt-1.5 text-xs text-[#7D786E]">
-                    Shared with neighbours while a borrow request is being
-                    considered. Enter your area or residence, not a full
-                    street address.
+                    Enter your area or residence, not your full street address.
                   </p>
                 </div>
 
@@ -505,13 +529,8 @@ export default function AccountPage({
                     type="time"
                     value={preferredPickupTime}
                     onChange={(e) => setPreferredPickupTime(e.target.value)}
-                    aria-label="Preferred pickup time"
                     className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-3.5 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
                   />
-                  <p className="mt-1.5 text-xs text-[#7D786E]">
-                    Used as the suggested pickup time when you approve a
-                    request.
-                  </p>
                 </div>
 
                 <div>
@@ -522,34 +541,27 @@ export default function AccountPage({
                     type="time"
                     value={preferredReturnTime}
                     onChange={(e) => setPreferredReturnTime(e.target.value)}
-                    aria-label="Preferred return time"
                     className="w-full rounded-xl border border-[#DBD5CA] bg-[#FAF8F4] px-4 py-2.5 text-sm text-[#1B2A22] outline-none focus:border-[#1B2A22] focus:bg-white focus:ring-4 focus:ring-[#1B2A22]/8 transition"
                   />
-                  <p className="mt-1.5 text-xs text-[#7D786E]">
-                    Used as the suggested return time when you approve a
-                    request.
-                  </p>
                 </div>
               </div>
 
-              {/* Save Action Bar */}
               <div className="border-t border-[#F0ECE4] bg-[#FAF8F4]/70 px-6 py-4 sm:px-8 flex flex-wrap items-center justify-between gap-4">
                 <p className="text-xs text-[#7D786E]">
-                  Save to update the details used across your account.
+                  Save to update your details across KinKit.
                 </p>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1B2A22] px-6 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#B85D3B] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1B2A22] px-6 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#B85D3B] hover:shadow-sm disabled:opacity-50"
                 >
                   <FiSave className="h-3.5 w-3.5" />
-                  {saving ? "Saving changes..." : "Save changes"}
+                  {saving ? "Saving..." : "Save changes"}
                 </button>
               </div>
             </div>
           </form>
 
-          {/* RIGHT: SIDEBAR */}
           <aside className="space-y-5 lg:col-span-4">
             <div className="rounded-2xl border border-[#E2DDD3] bg-white p-6 shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
               <div className="flex items-start justify-between gap-4">
@@ -558,8 +570,7 @@ export default function AccountPage({
                     Profile checklist
                   </h3>
                   <p className="mt-1 text-xs leading-5 text-[#6B675E]">
-                    A few details help neighbours feel comfortable arranging a
-                    handoff.
+                    Complete these details to make handoffs effortless.
                   </p>
                 </div>
                 <span className="shrink-0 rounded-full bg-[#F2EFE9] px-2.5 py-1 text-xs font-semibold text-[#4E4A42]">
@@ -569,7 +580,6 @@ export default function AccountPage({
               <div
                 className="mt-4 h-1.5 overflow-hidden rounded-full bg-[#F0ECE4]"
                 role="progressbar"
-                aria-label="Profile completeness"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={profileCompletion}
@@ -600,27 +610,24 @@ export default function AccountPage({
               </ul>
             </div>
 
-            {/* Security Summary */}
-            <div className="space-y-4 rounded-2xl border border-[#1B2A22] bg-[#1B2A22] p-6 text-[#FAF8F4]">
+              <div className="space-y-4 rounded-2xl border border-[#1B2A22] bg-[#1B2A22] p-6 text-[#FAF8F4]">
               <div className="flex items-center gap-3">
                 <div className="h-9 w-9 rounded-xl bg-white/10 flex items-center justify-center text-[#E8C4B5]">
                   <FiShield className="h-4.5 w-4.5" />
                 </div>
                 <div>
                   <h3 className="font-serif text-lg font-medium leading-tight">
-                    Privacy &amp; security
+                    Privacy &amp; trust
                   </h3>
                   <p className="text-[11px] text-[#AEB8AF]">
-                    Protected by Supabase Auth
+                    Private until approved
                   </p>
                 </div>
               </div>
 
               <p className="text-xs leading-6 text-[#C9C4B8]">
-                Only you can edit your profile. Your phone number is prefilled
-                into the handoff form when you approve a borrow request. Your
-                preferred pickup and return times are used as editable
-                suggestions in that form.
+                Only you can edit your profile. Your phone number and preferred
+                handoff times are only shared when you approve a borrow request.
               </p>
 
               <div className="border-t border-white/12 pt-4 space-y-2.5 text-xs">
@@ -639,43 +646,7 @@ export default function AccountPage({
               </div>
             </div>
 
-            {/* Quick Links */}
-            <div className="overflow-hidden rounded-2xl border border-[#E2DDD3] bg-white shadow-[0_2px_8px_rgba(27,42,34,0.035)]">
-              <div className="border-b border-[#F0ECE4] px-6 py-4">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786E]">
-                  Quick actions
-                </h3>
-              </div>
-              <div className="divide-y divide-[#F0ECE4]">
-                <button
-                  type="button"
-                  onClick={onOpenAddItem}
-                  className="w-full flex items-center justify-between px-6 py-3.5 text-sm font-medium text-[#1B2A22] hover:bg-[#FAF8F4] transition cursor-pointer"
-                >
-                  <span>List a new item</span>
-                  <FiArrowUpRight className="h-4 w-4 text-[#8A857B]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoToBrowse}
-                  className="w-full flex items-center justify-between px-6 py-3.5 text-sm font-medium text-[#1B2A22] hover:bg-[#FAF8F4] transition cursor-pointer"
-                >
-                  <span>Browse catalog</span>
-                  <FiArrowUpRight className="h-4 w-4 text-[#8A857B]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoToRequests}
-                  className="w-full flex items-center justify-between px-6 py-3.5 text-sm font-medium text-[#1B2A22] hover:bg-[#FAF8F4] transition cursor-pointer"
-                >
-                  <span>Manage requests</span>
-                  <FiArrowUpRight className="h-4 w-4 text-[#8A857B]" />
-                </button>
-              </div>
-            </div>
-
-            {/* Session */}
-            <div className="rounded-2xl border border-[#E6CFC6] bg-white p-6">
+              <div className="rounded-2xl border border-[#E6CFC6] bg-white p-6">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#9A3A28]">
                 Session
               </h3>

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toFriendlyError } from "../lib/friendlyError";
 import gsap from "gsap";
 import {
   FiCheck,
@@ -247,70 +248,29 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
     setApprovalError("");
     setErrorMsg("");
 
-    let availabilityId;
     try {
-      const { data: availability, error: lockError } = await supabase
-        .from("item_unavailability")
-        .insert({
-          item_id: approvalRequest.item_id,
-          start_date: approvalRequest.start_date,
-          end_date: approvalRequest.end_date,
-          reason: "booked",
-        })
-        .select("id")
-        .single();
-
-      if (lockError) {
-        if (lockError.code === "23P01") {
-          throw new Error(
-            "Those dates overlap with another booking or blackout.",
-          );
-        }
-        throw lockError;
-      }
-      if (!availability?.id) {
-        throw new Error("Could not reserve these dates for the booking.");
-      }
-      availabilityId = availability.id;
-
-      const { data, error } = await supabase
-        .from("borrow_requests")
-        .update({
-          status: "approved",
-          pickup_location: handoffForm.pickup_location.trim(),
-          pickup_at: pickupTime.toISOString(),
-          return_location: handoffForm.return_location.trim(),
-          return_at: returnTime.toISOString(),
-          owner_contact_phone: handoffForm.owner_contact_phone.trim(),
-          owner_handoff_note: handoffForm.owner_handoff_note.trim() || null,
-        })
-        .eq("id", approvalRequest.id)
-        .eq("status", "pending")
-        .select("id")
-        .maybeSingle();
+      const { error } = await supabase.rpc("approve_borrow_request", {
+        p_request_id: approvalRequest.id,
+        p_pickup_location: handoffForm.pickup_location.trim(),
+        p_pickup_at: pickupTime.toISOString(),
+        p_return_location: handoffForm.return_location.trim(),
+        p_return_at: returnTime.toISOString(),
+        p_owner_contact_phone: handoffForm.owner_contact_phone.trim(),
+        p_owner_handoff_note: handoffForm.owner_handoff_note.trim() || null,
+      });
 
       if (error) throw error;
-      if (!data) {
-        throw new Error("This request is no longer pending.");
-      }
 
       setApprovalRequest(null);
       await loadRequests();
     } catch (err) {
-      if (availabilityId) {
-        const { error: cleanupError } = await supabase
-          .from("item_unavailability")
-          .delete()
-          .eq("id", availabilityId);
-        if (cleanupError) {
-          setApprovalError(
-            `${err.message || "Could not approve request."} The date lock could not be released: ${cleanupError.message}`,
-          );
-          setApprovalSubmitting(false);
-          return;
-        }
-      }
-      setApprovalError(err.message || "Could not approve request.");
+      console.error("approve_borrow_request failed:", err);
+      setApprovalError(
+        toFriendlyError(
+          err,
+          "Could not approve this request. Please try again.",
+        ),
+      );
     } finally {
       setApprovalSubmitting(false);
     }
@@ -450,7 +410,6 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
               </div>
             </div>
 
-            {/* Unique Handoff-Ticket Collage */}
             <div className="relative hidden lg:col-span-5 lg:block">
               <div className="relative pb-6 pr-5">
                 <div className="req-hero-stagger aspect-[4/4.2] overflow-hidden rounded-[2rem] border-[7px] border-white/70 shadow-2xl">
@@ -461,7 +420,6 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
                   />
                 </div>
 
-                {/* Top-right vertical stamp card */}
                 <div className="req-float group absolute -right-2 -top-5 z-10 w-32 rotate-2 rounded-2xl border border-[#D9CFC1] bg-[#FAF8F4] p-1.5 shadow-xl">
                   <div className="relative aspect-[4/5] overflow-hidden rounded-xl bg-[#EAE5DC]">
                     <img
@@ -475,7 +433,6 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
                   </div>
                 </div>
 
-                {/* Bottom-left horizontal handoff ticket */}
                 <div className="req-float group absolute -bottom-2 -left-6 z-10 flex items-center gap-3 rounded-2xl border border-[#E2DDD3] bg-white p-2 pr-4 shadow-2xl">
                   <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border-2 border-[#F2EFE9]">
                     <img
@@ -655,80 +612,80 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
 
                   {hasActions && (
                     <div className="flex flex-wrap items-center gap-2.5 border-t border-[#F0ECE4] pt-4 lg:w-40 lg:shrink-0 lg:justify-end lg:border-0 lg:pt-1">
-                    {tab === "incoming" && req.status === "pending" && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={actionId === req.id}
-                          onClick={() => openApprovalForm(req)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <FiCheck className="h-3.5 w-3.5" />
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          disabled={actionId === req.id}
-                          onClick={() => updateStatus(req, "rejected")}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E6B8AE] bg-[#FDF2EF] px-5 py-2.5 text-xs font-semibold text-[#9A3A28] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F9E3DD] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <FiX className="h-3.5 w-3.5" />
-                          Decline
-                        </button>
-                      </>
-                    )}
+                      {tab === "incoming" && req.status === "pending" && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={actionId === req.id}
+                            onClick={() => openApprovalForm(req)}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <FiCheck className="h-3.5 w-3.5" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionId === req.id}
+                            onClick={() => updateStatus(req, "rejected")}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E6B8AE] bg-[#FDF2EF] px-5 py-2.5 text-xs font-semibold text-[#9A3A28] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#F9E3DD] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <FiX className="h-3.5 w-3.5" />
+                            Decline
+                          </button>
+                        </>
+                      )}
 
-                    {tab === "incoming" &&
-                      req.status === "returned_by_borrower" && (
+                      {tab === "incoming" &&
+                        req.status === "returned_by_borrower" && (
+                          <button
+                            type="button"
+                            disabled={actionId === req.id}
+                            onClick={() => updateStatus(req, "completed")}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <FiCheck className="h-3.5 w-3.5" />
+                            Confirm return
+                          </button>
+                        )}
+
+                      {tab === "outgoing" && req.status === "pending" && (
                         <button
                           type="button"
                           disabled={actionId === req.id}
-                          onClick={() => updateStatus(req, "completed")}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={() => updateStatus(req, "cancelled")}
+                          className="cursor-pointer rounded-full border border-[#DBD5CA] px-5 py-2.5 text-xs font-medium text-[#4E4A42] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#EFEBE3] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          <FiCheck className="h-3.5 w-3.5" />
-                          Confirm return
+                          Cancel
                         </button>
                       )}
 
-                    {tab === "outgoing" && req.status === "pending" && (
-                      <button
-                        type="button"
-                        disabled={actionId === req.id}
-                        onClick={() => updateStatus(req, "cancelled")}
-                        className="cursor-pointer rounded-full border border-[#DBD5CA] px-5 py-2.5 text-xs font-medium text-[#4E4A42] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#EFEBE3] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Cancel
-                      </button>
-                    )}
+                      {tab === "outgoing" &&
+                        (req.status === "approved" ||
+                          req.status === "active") && (
+                          <button
+                            type="button"
+                            disabled={actionId === req.id}
+                            onClick={() =>
+                              updateStatus(req, "returned_by_borrower")
+                            }
+                            className="cursor-pointer rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Mark returned
+                          </button>
+                        )}
 
-                    {tab === "outgoing" &&
-                      (req.status === "approved" ||
-                        req.status === "active") && (
+                      {tab === "outgoing" && req.status === "completed" && (
                         <button
                           type="button"
-                          disabled={actionId === req.id}
-                          onClick={() =>
-                            updateStatus(req, "returned_by_borrower")
-                          }
-                          className="cursor-pointer rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={() => onRequestBorrow?.(req.items)}
+                          className="cursor-pointer rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
                         >
-                          Mark returned
+                          Request again
                         </button>
                       )}
-
-                    {tab === "outgoing" && req.status === "completed" && (
-                      <button
-                        type="button"
-                        onClick={() => onRequestBorrow?.(req.items)}
-                        className="cursor-pointer rounded-full bg-[#1B2A22] px-5 py-2.5 text-xs font-semibold text-[#FAF8F4] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2A3F33] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B]"
-                      >
-                        Request again
-                      </button>
-                    )}
                     </div>
                   )}
-                  </article>
+                </article>
               );
             })}
           </div>
@@ -740,8 +697,8 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
             className="mx-auto mt-6 flex max-w-6xl flex-wrap items-center justify-between gap-3"
           >
             <p className="text-sm text-[#6B675E]">
-              Showing {pageStart + 1}–{Math.min(pageStart + pageSize, list.length)} of{" "}
-              {list.length}
+              Showing {pageStart + 1}–
+              {Math.min(pageStart + pageSize, list.length)} of {list.length}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -824,10 +781,7 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
           aria-modal="true"
           aria-labelledby="approval-dialog-title"
           onMouseDown={(event) => {
-            if (
-              event.target === event.currentTarget &&
-              !approvalSubmitting
-            ) {
+            if (event.target === event.currentTarget && !approvalSubmitting) {
               setApprovalRequest(null);
             }
           }}
