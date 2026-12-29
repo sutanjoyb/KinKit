@@ -669,7 +669,7 @@ ${message.trim()}
                   </p>
                   <div className="mt-3 flex items-center gap-2 text-[#E8C4B5]">
                     <FiMapPin className="h-4 w-4" />
-                    <span className="text-sm">Assam, India</span>
+                    <span className="text-sm">India</span>
                   </div>
                   <div className="mt-8 border-t border-white/15 pt-6">
                     <p className="text-xs leading-6 text-[#C9C4B8]">
@@ -961,7 +961,7 @@ ${message.trim()}
 
                   <div className="mt-6 flex items-center gap-2 border-t border-[#DED8CC] pt-5 text-xs text-[#5A564E]">
                     <FiMapPin className="h-4 w-4 text-[#B85D3B]" />
-                    Assam, India
+                    India
                   </div>
                 </div>
 

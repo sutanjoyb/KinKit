@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { supabase } from "../lib/supabaseClient";
 
 const AuthContext = createContext(null);
@@ -9,10 +15,10 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  async function fetchProfile(userId) {
+  const fetchProfile = useCallback(async (userId) => {
     if (!userId) {
       setProfile(null);
-      return;
+      return null;
     }
 
     const { data, error } = await supabase
@@ -21,12 +27,18 @@ export function AuthProvider({ children }) {
         "id, full_name, avatar_url, locality_id, home_place, phone_number, preferred_pickup_time, preferred_return_time, bio, is_suspended, is_admin",
       )
       .eq("id", userId)
-      .single();
+      .maybeSingle();
 
-    if (!error) {
+    if (error) {
+      console.error("fetchProfile error:", error);
+      return null;
+    }
+
+    if (data) {
       setProfile(data);
     }
-  }
+    return data;
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -38,6 +50,8 @@ export function AuthProvider({ children }) {
       setUser(currentUser);
       if (currentUser) {
         fetchProfile(currentUser.id);
+      } else {
+        setProfile(null);
       }
       setLoading(false);
     });
@@ -61,11 +75,19 @@ export function AuthProvider({ children }) {
       isMounted = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [fetchProfile]);
 
   async function signOut() {
     await supabase.auth.signOut();
+    setSession(null);
+    setUser(null);
+    setProfile(null);
   }
+
+  const refreshProfile = useCallback(() => {
+    if (!user?.id) return Promise.resolve(null);
+    return fetchProfile(user.id);
+  }, [user?.id, fetchProfile]);
 
   return (
     <AuthContext.Provider
@@ -75,7 +97,7 @@ export function AuthProvider({ children }) {
         profile,
         loading,
         signOut,
-        refreshProfile: () => user && fetchProfile(user.id),
+        refreshProfile,
       }}
     >
       {children}

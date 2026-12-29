@@ -9,6 +9,7 @@ import {
   FiChevronRight,
   FiLock,
   FiLogIn,
+  FiLogOut,
   FiMenu,
   FiMapPin,
   FiShield,
@@ -161,7 +162,6 @@ function AppContent() {
 
   const [activeStoryIndex, setActiveStoryIndex] = useState(0);
   const [slideDirection, setSlideDirection] = useState(1);
-  const [isReviewsPaused, setIsReviewsPaused] = useState(false);
 
   const homeRef = useRef(null);
   const shelfTweenRef = useRef(null);
@@ -192,8 +192,14 @@ function AppContent() {
       setView("home");
       setShowLogoutModal(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (
+      !loading &&
+      !user &&
+      (view === "account" || view === "requests")
+    ) {
+      setView("home");
     }
-  }, [user, loading]);
+  }, [user, loading, view]);
 
   async function handleSignOut() {
     setIsMobileNavOpen(false);
@@ -732,11 +738,7 @@ function AppContent() {
               </div>
             </section>
 
-            <section
-              className="w-full border-t border-[#E2DDD3] bg-[#F2EFE9] px-6 py-16 sm:px-10 lg:px-16 lg:py-24"
-              onMouseEnter={() => setIsReviewsPaused(true)}
-              onMouseLeave={() => setIsReviewsPaused(false)}
-            >
+            <section className="w-full border-t border-[#E2DDD3] bg-[#F2EFE9] px-6 py-16 sm:px-10 lg:px-16 lg:py-24">
               <div className="mx-auto max-w-6xl">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mb-10">
                   <div>
@@ -928,7 +930,7 @@ function AppContent() {
               </p>
               <div className="inline-flex items-center gap-2 rounded-full bg-white/8 px-3.5 py-1.5 text-xs text-[#E8C4B5]">
                 <FiMapPin className="h-3.5 w-3.5" />
-                <span>Guwahati, Assam · Local communities</span>
+                <span>Local communities</span>
               </div>
             </div>
 
@@ -1022,10 +1024,7 @@ function AppContent() {
           </div>
 
           <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#9BA69E]">
-            <p>
-              © {new Date().getFullYear()} KinKit · Crafted by Sutanjoy
-              Bhattacharjee.
-            </p>
+            <p>© {new Date().getFullYear()} KinKit · All Rights Reserved.</p>
             <p>Built for neighbours, not warehouses.</p>
           </div>
         </div>

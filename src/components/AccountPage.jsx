@@ -48,6 +48,13 @@ export default function AccountPage({
 
   const [saving, setSaving] = useState(false);
 
+  // Re-fetch latest profile whenever AccountPage mounts for the signed-in user
+  useEffect(() => {
+    if (user?.id) {
+      refreshProfile();
+    }
+  }, [user?.id, refreshProfile]);
+
   useEffect(() => {
     supabase
       .from("localities")
@@ -136,20 +143,38 @@ export default function AccountPage({
         );
       }
 
-      const { error } = await supabase
+      const { data: savedProfile, error } = await supabase
         .from("profiles")
-        .update({
-          full_name: fullName.trim() || null,
-          locality_id: resolvedLocalityId,
-          bio: bio.trim() || null,
-          home_place: homePlace.trim() || null,
-          phone_number: phoneNumber.trim(),
-          preferred_pickup_time: preferredPickupTime || null,
-          preferred_return_time: preferredReturnTime || null,
-        })
-        .eq("id", user.id);
+        .upsert(
+          {
+            id: user.id,
+            full_name: fullName.trim() || null,
+            locality_id: resolvedLocalityId,
+            bio: bio.trim() || null,
+            home_place: homePlace.trim() || null,
+            phone_number: phoneNumber.trim(),
+            preferred_pickup_time: preferredPickupTime || null,
+            preferred_return_time: preferredReturnTime || null,
+          },
+          { onConflict: "id" },
+        )
+        .select()
+        .single();
 
       if (error) throw error;
+
+      if (savedProfile) {
+        setFullName(savedProfile.full_name || "");
+        setBio(savedProfile.bio || "");
+        setHomePlace(savedProfile.home_place || "");
+        setPhoneNumber(savedProfile.phone_number || "");
+        setPreferredPickupTime(
+          savedProfile.preferred_pickup_time?.slice(0, 5) || "",
+        );
+        setPreferredReturnTime(
+          savedProfile.preferred_return_time?.slice(0, 5) || "",
+        );
+      }
 
       await refreshProfile();
       const { data: updatedLocalities } = await supabase
@@ -172,7 +197,8 @@ export default function AccountPage({
 
   if (!user) return null;
 
-  const displayName = profile?.full_name || "KinKit neighbour";
+  const displayName =
+    profile?.full_name || fullName.trim() || "KinKit neighbour";
   const initials = displayName
     .split(" ")
     .map((n) => n[0])
@@ -610,7 +636,7 @@ export default function AccountPage({
               </ul>
             </div>
 
-              <div className="space-y-4 rounded-2xl border border-[#1B2A22] bg-[#1B2A22] p-6 text-[#FAF8F4]">
+            <div className="space-y-4 rounded-2xl border border-[#1B2A22] bg-[#1B2A22] p-6 text-[#FAF8F4]">
               <div className="flex items-center gap-3">
                 <div className="h-9 w-9 rounded-xl bg-white/10 flex items-center justify-center text-[#E8C4B5]">
                   <FiShield className="h-4.5 w-4.5" />
@@ -646,7 +672,7 @@ export default function AccountPage({
               </div>
             </div>
 
-              <div className="rounded-2xl border border-[#E6CFC6] bg-white p-6">
+            <div className="rounded-2xl border border-[#E6CFC6] bg-white p-6">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#9A3A28]">
                 Session
               </h3>

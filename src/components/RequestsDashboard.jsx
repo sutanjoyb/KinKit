@@ -3,19 +3,18 @@ import { toFriendlyError } from "../lib/friendlyError";
 import gsap from "gsap";
 import {
   FiCheck,
-  FiCheckCircle,
   FiClock,
   FiInbox,
-  FiLayers,
   FiLock,
   FiMapPin,
   FiMessageCircle,
-  FiRepeat,
   FiShield,
   FiX,
 } from "react-icons/fi";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
+import ReviewModal from "./ReviewModal";
 
 const REQUESTS_HERO_PHOTO =
   "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=85";
@@ -63,6 +62,8 @@ function formatHandoffDateTime(value) {
 
 export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
   const { user, profile } = useAuth();
+  const { showToast } = useToast();
+
   const [tab, setTab] = useState("incoming");
   const [page, setPage] = useState(1);
   const [incoming, setIncoming] = useState([]);
@@ -73,6 +74,7 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
   const [approvalRequest, setApprovalRequest] = useState(null);
   const [approvalSubmitting, setApprovalSubmitting] = useState(false);
   const [approvalError, setApprovalError] = useState("");
+  const [reviewTarget, setReviewTarget] = useState(null);
   const [handoffForm, setHandoffForm] = useState({
     pickup_location: "",
     pickup_at: "",
@@ -165,7 +167,7 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
       setOutgoing(myBorrows || []);
       setIncoming(incomingRows);
     } catch (err) {
-      setErrorMsg(err.message || "Could not load requests.");
+      setErrorMsg(toFriendlyError(err, "Could not load requests."));
     } finally {
       setLoading(false);
     }
@@ -185,6 +187,9 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
           p_request_id: req.id,
         });
         if (error) throw error;
+
+        // Open lender review modal before refreshing the list
+        setReviewTarget({ request: req, role: "lender" });
         await loadRequests();
         return;
       }
@@ -200,9 +205,18 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
         .eq("id", req.id);
 
       if (error) throw error;
+
+      if (nextStatus === "returned_by_borrower") {
+        // Open borrower review modal before refreshing the list
+        setReviewTarget({ request: req, role: "borrower" });
+      }
+
       await loadRequests();
     } catch (err) {
-      setErrorMsg(err.message || "Could not update request.");
+      console.error("updateStatus error:", err);
+      const msg = toFriendlyError(err, "Could not update request.");
+      setErrorMsg(msg);
+      showToast(msg, "error");
     } finally {
       setActionId(null);
     }
@@ -279,18 +293,6 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
   const allRequests = useMemo(
     () => [...incoming, ...outgoing],
     [incoming, outgoing],
-  );
-
-  const stats = useMemo(
-    () => ({
-      pending: allRequests.filter((r) => r.status === "pending").length,
-      active: allRequests.filter((r) =>
-        ["approved", "active", "returned_by_borrower"].includes(r.status),
-      ).length,
-      completed: allRequests.filter((r) => r.status === "completed").length,
-      total: allRequests.length,
-    }),
-    [allRequests],
   );
 
   useLayoutEffect(() => {
@@ -942,6 +944,17 @@ export default function RequestsDashboard({ refreshKey, onRequestBorrow }) {
           </form>
         </div>
       )}
+
+      <ReviewModal
+        isOpen={Boolean(reviewTarget)}
+        request={reviewTarget?.request}
+        role={reviewTarget?.role}
+        onClose={() => setReviewTarget(null)}
+        onSubmitted={() => {
+          setReviewTarget(null);
+          loadRequests();
+        }}
+      />
     </div>
   );
 }
